@@ -459,12 +459,23 @@ for pair in "$root/third_party/renpy/sphinx/source/license.rst:LICENSE-RenPy.rst
     "$out/work/sdl3_image/SDL3_image-$sdl3_image_version/LICENSE.txt:LICENSE-SDL3_image.txt" \
     "$out/work/freetype/freetype-$freetype_version/docs/FTL.TXT:LICENSE-FreeType.txt" \
     "$out/work/brotli/brotli-$brotli_version/LICENSE:LICENSE-brotli.txt" \
+    "$out/work/sdl3/SDL3-$sdl3_version/src/video/yuv2rgb/LICENSE:LICENSE-SDL3-yuv2rgb.txt" \
+    "$out/work/freetype/freetype-$freetype_version/src/bdf/README:LICENSE-FreeType-BDF.txt" \
+    "$out/work/freetype/freetype-$freetype_version/src/pcf/README:LICENSE-FreeType-PCF.txt" \
     "$hb/share/doc/libjpeg-turbo/LICENSE.md:LICENSE-libjpeg-turbo.md" \
     "$hb/share/doc/xz/COPYING:LICENSE-xz.txt" \
     "$out/assets/renpy8/lib/site-packages/requests-2.34.2.dist-info/licenses/LICENSE:LICENSE-Apache-2.0.txt"; do
     [[ -f ${pair%%:*} ]] || { echo "missing licence: ${pair%%:*}" >&2; exit 1; }
     cp "${pair%%:*}" "$out/licenses/${pair##*:}"
 done
+# SDL3's src/libm, of which the core links isnan (Sun Microsystems' notice, which must be kept with it; isinf and
+# isinff are public domain): the notice as s_isnan.c gives it
+sed -n '/^ \* =====/,/^ \* =====/p' "$out/work/sdl3/SDL3-$sdl3_version/src/libm/s_isnan.c" | sed 's/^ \* \{0,1\}//' \
+    >"$out/licenses/LICENSE-SDL3-libm.txt"
+grep -q 'Sun Microsystems' "$out/licenses/LICENSE-SDL3-libm.txt" || {
+    echo "SDL3's src/libm/s_isnan.c no longer has Sun's notice where it was" >&2
+    exit 1
+}
 
 echo "==> [renpy ps5] $(wc -l <"$work/api.txt" | tr -d ' ') libretro functions as renpy_retro_*," \
     "$(wc -l <"$work/undefined.txt" | tr -d ' ') symbols left for the app's link"

@@ -45,8 +45,12 @@ Ren'Py 8 and Ren'Py 7 (the libretro cores that run visual novels; their engines 
   NOTICES-ps5-opengl.md); the Python packages in each engine's lib/site-packages, each with its licence in its
   dist-info (or egg-info) folder - among them chardet (LGPL-2.1-or-later), shipped with its source.
   Built from source for Ren'Py 8's core: SDL3 3.4.18 and SDL3_image 3.4.8 (zlib licence - LICENSE-SDL3.txt,
-  LICENSE-SDL3_image.txt), FreeType 2.13.3 (FreeType licence - LICENSE-FreeType.txt) and Brotli 1.2.1 (MIT -
-  LICENSE-brotli.txt).
+  LICENSE-SDL3_image.txt; SDL3's yuv2rgb code is BSD-3-Clause - LICENSE-SDL3-yuv2rgb.txt, and its libm code is
+  under Sun Microsystems' notice - LICENSE-SDL3-libm.txt), FreeType 2.13.3 (FreeType licence - LICENSE-FreeType.txt;
+  its BDF and PCF drivers under their own MIT-style licences - LICENSE-FreeType-BDF.txt, LICENSE-FreeType-PCF.txt)
+  and Brotli 1.2.1 (MIT - LICENSE-brotli.txt).
+  FreeType: Portions of this software are copyright (c) 2024 The FreeType Project (www.freetype.org). All rights
+  reserved. Dulcamara is based in part on the work of the FreeType Team.
   From PacBrew, inside Ren'Py 7's core: SDL2 and SDL2_image (zlib licence - LICENSE-SDL2.txt) and FreeType
   (FreeType licence). From PacBrew, inside both cores: HarfBuzz (MIT), GNU FriBidi (LGPL-2.1-or-later), libpng (libpng licence), libjpeg-turbo (IJG and
   BSD-3-Clause - LICENSE-libjpeg-turbo.md), libwebp (BSD-3-Clause), zlib, bzip2 (bzip2 licence), xz (0BSD and
