@@ -1,0 +1,27 @@
+Dulcamara: a console that refuses the thread frees surfaces on the caller's thread instead of failing
+`import renpy.pygame`.
+
+Ren'Py 8.6's pygame starts a "surface destruction" thread when renpy.pygame.surface is imported, and raises (the game
+cannot start) if SDL_CreateThread fails. The PS5 refuses threads past a small limit. When the mutex and condition
+exist but the thread is refused, they are destroyed and init succeeds: with no thread, each surface is destroyed at
+once where it is released, as on Ren'Py's own Emscripten build. Init still fails when the mutex or condition cannot
+be made (no memory). Ren'Py 8.6's src/pygame/surface_deallocation.c.
+
+--- a/surface_deallocation.c
++++ b/surface_deallocation.c
+@@ -83,6 +83,15 @@
+         if (thread) {
+             return true;
+         }
++
++        /* Dulcamara: a console that refuses the thread frees surfaces on the caller's thread instead of failing
++         * `import renpy.pygame`: with no thread, renpy_surface_deallocation_enqueue destroys each surface at once
++         * and renpy_surface_deallocation_quit has nothing to stop. */
++        SDL_DestroyCondition(condition);
++        condition = NULL;
++        SDL_DestroyMutex(mutex);
++        mutex = NULL;
++        return true;
+     }
+ 
+     char error[1024];

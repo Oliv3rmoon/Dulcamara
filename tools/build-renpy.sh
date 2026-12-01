@@ -246,14 +246,19 @@ build_generate() {
     rm -rf "$src" "$out/gen"
     mkdir -p "$src" "$out/gen"
     git -C "$renpy" archive HEAD | tar -x -C "$src"
-    # Dulcamara's fixes to Ren'Py's C: a movie or sound the system gives no thread for is ready with nothing in it,
-    # not waited for forever; Python ends only once the decode threads have closed their files; a new sound channel
-    # is made while the mixer waits
-    patch -s "$src/src/ffmedia.c" <"$root/tools/patches/renpy-ffmedia-no-thread.diff" >>"$log/generate.log" 2>&1 &&
-        patch -s "$src/src/ffmedia.c" <"$root/tools/patches/renpy-ffmedia-close-before-python-ends.diff" \
+    # Dulcamara's fixes to Ren'Py's C (Ren'Py 8.6's copies; tools/build-renpy7.sh applies the renpy-*.diff ones): a
+    # movie or sound the system gives no thread for is ready with nothing in it, not waited for forever; Python ends
+    # only once the decode threads have closed their files; a sound is opened before the mixer is made to wait; a
+    # refused surface-destruction thread frees surfaces on the caller's thread instead of failing import renpy.pygame
+    : >"$log/generate.log"
+    patch -s "$src/src/ffmedia.c" <"$root/tools/patches/renpy8-ffmedia-no-thread.diff" >>"$log/generate.log" 2>&1 &&
+        patch -s "$src/src/ffmedia.c" <"$root/tools/patches/renpy8-ffmedia-close-before-python-ends.diff" \
             >>"$log/generate.log" 2>&1 &&
-        patch -s "$src/src/renpysound_core.c" <"$root/tools/patches/renpy-renpysound-channels.diff" \
-            >>"$log/generate.log" 2>&1 || fail generate
+        patch -s "$src/src/renpysound_core.c" <"$root/tools/patches/renpy8-renpysound-channels.diff" \
+            >>"$log/generate.log" 2>&1 &&
+        patch -s "$src/src/pygame/surface_deallocation.c" \
+            <"$root/tools/patches/renpy8-surface-deallocation-no-thread.diff" >>"$log/generate.log" 2>&1 ||
+        fail generate
     (cd "$src" && RENPY_STATIC=1 RENPY_REGENERATE_CYTHON=1 RENPY_CYTHON="$out/bin/cython" PYTHONPATH="$out/tools" \
         CC="$cc" CXX="$cxx" CFLAGS="-O2" "$py" setup.py generate) >"$log/generate.log" 2>&1 || fail generate
     generated="$src/tmp/gen3-static"
@@ -351,7 +356,7 @@ PY
 }
 
 generate_key="generate-2 $(git -C "$renpy" rev-parse HEAD) $python_key $(recipe build_generate) $(
-    digest "$root"/tools/patches/renpy-*.diff)"
+    digest "$root"/tools/patches/renpy8-*.diff)"
 if ! fresh generate "$generate_key"; then
     build_generate
     stamp generate "$generate_key"
