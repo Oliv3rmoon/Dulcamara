@@ -213,17 +213,18 @@ build_modules_ps5() {
     rm -rf "$objects"
     mkdir -p "$objects"
     local cflags=($ps5_flags -g0 -w -fno-strict-aliasing -include "$root/src/core/renpy/sdl_renames.h"
-        -I"$src/src" -I"$src/tmp/gen3-static" -I"$prefix/include" -I"$out/python/include/python3.12" $(pc_cflags)
+        -I"$src/src" -I"$src/tmp/gen" -I"$prefix/include" -I"$out/python/include/python3.12" $(pc_cflags)
         -I"$hb/include") # renpygl.h includes <SDL2/SDL.h>
-    local pids=() objs=() f o
+    local pids=() objs=() module f o init
     : >"$log/modules.log"
-    while read -r f; do
+    while read -r module f; do
         o="$objects/$(basename "${f%.*}").o"
         objs+=("$o")
-        if [[ $f == *.cc ]]; then
-            "$cxx" -std=c++17 -frtti -fexceptions "${cflags[@]}" -c "$f" -o "$o" >>"$log/modules.log" 2>&1 &
+        init="-DPyInit_${module##*.}=PyInit_${module//./_}"
+        if [[ $f == *.cc || $f == *.cpp ]]; then
+            "$cxx" -std=c++17 -frtti -fexceptions "${cflags[@]}" "$init" -c "$f" -o "$o" >>"$log/modules.log" 2>&1 &
         else
-            "$cc" -std=gnu99 "${cflags[@]}" -c "$f" -o "$o" >>"$log/modules.log" 2>&1 &
+            "$cc" -std=gnu99 "${cflags[@]}" "$init" -c "$f" -o "$o" >>"$log/modules.log" 2>&1 &
         fi
         pids+=($!)
         if (( ${#pids[@]} >= jobs )); then wait "${pids[0]}" || fail modules; pids=("${pids[@]:1}"); fi

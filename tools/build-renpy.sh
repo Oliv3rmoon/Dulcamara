@@ -234,11 +234,13 @@ if [[ $target == host ]] && ! fresh libs "$libs_key"; then
     build_assimp
     stamp libs "$libs_key"
 fi
-# ---- Ren'Py's own C: setup.py turns its .pyx into C for a static build (RENPY_STATIC: each module's init function
-# named after its whole dotted name), then each module listed in src/Setup is compiled with the core's renamed SDL
-# calls (src/core/renpy/sdl_renames.h) and registered in an inittab. Two optional modules are left out:
-# tinyfiledialogs (renpy.tfd, desktop file dialogs) and renpy.gl2.live2dmodel, which needs Live2D's Cubism SDK
-# (not free to give away; Ren'Py's own builds add it only where it is installed).
+# ---- Ren'Py's own C: setup.py generate turns its .pyx into C in tmp/gen (Cython in-process, one file at a time: this
+# build's Python has no _multiprocessing) and writes src/Setup, the modules and their sources. Each module's sources
+# are compiled with -DPyInit_<short name>=PyInit_<dotted name with underscores> (as renpy-build 8.6 does: Cython keeps
+# the short name, and two modules share some, such as time) and the core's renamed SDL calls, and registered in an
+# inittab. Two optional modules are left out: tinyfiledialogs (renpy.tfd, desktop file dialogs; in src/Setup.tfd
+# now) and renpy.gl2.live2dmodel, which needs Live2D's Cubism SDK (not free to give away; Ren'Py's own builds add it
+# only where it is installed).
 sdl_cflags() { pkg-config --cflags sdl2 SDL2_image freetype2 harfbuzz fribidi libpng libjpeg libwebp zlib; }
 build_generate() {
     echo "==> [renpy] Ren'Py's modules as C (Cython $("$out/bin/cython" --version 2>&1 | awk '{print $NF}'))"
@@ -259,22 +261,29 @@ build_generate() {
         patch -s "$src/src/pygame/surface_deallocation.c" \
             <"$root/tools/patches/renpy8-surface-deallocation-no-thread.diff" >>"$log/generate.log" 2>&1 ||
         fail generate
-    (cd "$src" && RENPY_STATIC=1 RENPY_REGENERATE_CYTHON=1 RENPY_CYTHON="$out/bin/cython" PYTHONPATH="$out/tools" \
-        CC="$cc" CXX="$cxx" CFLAGS="-O2" "$py" setup.py generate) >"$log/generate.log" 2>&1 || fail generate
-    generated="$src/tmp/gen3-static"
-    [[ -d $generated ]] || { echo "Ren'Py's setup.py did not write $generated" >&2; exit 1; }
-    local modules=() sources=() line parts s
+    (cd "$src" && RENPY_REGENERATE_CYTHON=1 RENPY_CYTHON_SINGLETHREAD=1 PYTHONPATH="$out/tools" \
+        CC="$cc" CXX="$cxx" CFLAGS="-O2" "$py" setup.py generate) >>"$log/generate.log" 2>&1 || fail generate
+    generated="$src/tmp/gen"
+    [[ -d $generated && -f $src/src/Setup ]] || { echo "Ren'Py's setup.py did not write $generated and src/Setup" >&2; exit 1; }
+    # sources.txt: "<module> <source>", each source once (the first module that lists it: src/ftsupport.c and
+    # src/pygame/SDL3_rotozoom.c serve two); the PS5 build compiles the same files
+    local modules=() line parts s f
+    : >"$out/sources.txt"
     while read -r line; do
         line=${line%%#*}
         read -r -a parts <<<"$line"
         [[ ${#parts[@]} -eq 0 || ${parts[0]} == renpy.tfd || ${parts[0]} == renpy.gl2.live2dmodel ]] && continue
         modules+=("${parts[0]}")
         for s in "${parts[@]:1}"; do
-            sources+=("$src/src/${s/..\/tmp\/gen\//../tmp/gen3-static/}")
+            f=$(cd "$src/src/$(dirname "$s")" && pwd -P)/$(basename "$s")
+            [[ -f $f ]] || { echo "src/Setup names $s, which setup.py did not write" >&2; exit 1; }
+            grep -q " $f\$" "$out/sources.txt" || printf '%s %s\n' "${parts[0]}" "$f" >>"$out/sources.txt"
         done
     done <"$src/src/Setup"
     printf '%s\n' "${modules[@]}" >"$out/modules.txt"
-    printf '%s\n' "${sources[@]}" | sort -u >"$out/sources.txt" # the PS5 build compiles the same files
+    # each source's object is named after its file: two distinct sources must not share a name
+    s=$(awk '{ n = $2; sub(/.*\//, "", n); sub(/\.[^.]*$/, "", n); print n }' "$out/sources.txt" | sort | uniq -d)
+    [[ -z $s ]] || { echo "two of Ren'Py's sources would share an object name: $s" >&2; exit 1; }
     {
         printf '/* Dulcamara - written by tools/build-renpy.sh: the engine'"'"'s compiled modules, built in. */\n'
         printf '#include <Python.h>\n\n'
@@ -287,7 +296,7 @@ build_generate() {
 
 build_modules() {
     echo "==> [renpy] Ren'Py's modules"
-    local src="$out/renpy-src" objects="$out/modules" generated="$out/renpy-src/tmp/gen3-static"
+    local src="$out/renpy-src" objects="$out/modules" generated="$out/renpy-src/tmp/gen"
     rm -rf "$objects"
     mkdir -p "$objects"
     : >"$log/modules.log"
@@ -296,14 +305,15 @@ build_modules() {
         -I"$src/src" -I"$generated" -I"$prefix/include" $("$out/python/bin/python3.12-config" --includes)
         $(sdl_cflags))
     # compile every source once, $jobs at a time
-    local pids=() objs=() f o
-    while read -r f; do
+    local pids=() objs=() module f o init
+    while read -r module f; do
         o="$objects/$(basename "${f%.*}").o"
         objs+=("$o")
-        if [[ $f == *.cc ]]; then
-            "$cxx" -std=c++17 "${cflags[@]}" -c "$f" -o "$o" >>"$log/modules.log" 2>&1 &
+        init="-DPyInit_${module##*.}=PyInit_${module//./_}"
+        if [[ $f == *.cc || $f == *.cpp ]]; then
+            "$cxx" -std=c++17 "${cflags[@]}" "$init" -c "$f" -o "$o" >>"$log/modules.log" 2>&1 &
         else
-            "$cc" -std=gnu99 "${cflags[@]}" -c "$f" -o "$o" >>"$log/modules.log" 2>&1 &
+            "$cc" -std=gnu99 "${cflags[@]}" "$init" -c "$f" -o "$o" >>"$log/modules.log" 2>&1 &
         fi
         pids+=($!)
         if (( ${#pids[@]} >= jobs )); then wait "${pids[0]}" || fail modules; pids=("${pids[@]:1}"); fi
@@ -355,7 +365,7 @@ with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_STORED) as z, tempfile.Temporary
 PY
 }
 
-generate_key="generate-2 $(git -C "$renpy" rev-parse HEAD) $python_key $(recipe build_generate) $(
+generate_key="generate-3 $(git -C "$renpy" rev-parse HEAD) $python_key $(recipe build_generate) $(
     digest "$root"/tools/patches/renpy8-*.diff)"
 if ! fresh generate "$generate_key"; then
     build_generate
