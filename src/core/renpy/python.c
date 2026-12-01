@@ -141,21 +141,32 @@ static PyObject *py_memory(PyObject *self, PyObject *unused)
 #endif
 }
 
-/* picture(address, w, h, pitch): the w x h XRGB8888 pixels at address (a pygame surface's, pitch bytes a row) are the
- * newest picture. Ren'Py's presplash, which it draws into a window of its own before OpenGL starts (dulcamara_errors) */
+/* picture(address, w, h, pitch[, rgba]): the w x h XRGB8888 pixels at address (a pygame surface's, pitch bytes a row)
+ * are the newest picture; with rgba true, they are RGBA32 (bytes R, G, B, A: every surface Ren'Py 8.6's pygame makes)
+ * and red and blue change places as they are copied. Ren'Py's presplash, which it draws into a window of its own before
+ * OpenGL starts (dulcamara_errors) */
 static PyObject *py_picture(PyObject *self, PyObject *args)
 {
     (void)self;
     unsigned long long address;
-    int w, h, pitch;
-    if (!PyArg_ParseTuple(args, "Kiii", &address, &w, &h, &pitch))
+    int w, h, pitch, rgba = 0;
+    if (!PyArg_ParseTuple(args, "Kiii|p", &address, &w, &h, &pitch, &rgba))
         return NULL;
     uint32_t *out = w > 0 && h > 0 && pitch >= w * 4 && address ? frames_back(w, h) : NULL;
     if (!out)
         Py_RETURN_FALSE;
     for (int y = 0; y < h; ++y)
-        memcpy(out + (size_t)y * (size_t)w, (const uint8_t *)(uintptr_t)address + (size_t)y * (size_t)pitch,
-               (size_t)w * 4);
+    {
+        const uint8_t *row = (const uint8_t *)(uintptr_t)address + (size_t)y * (size_t)pitch;
+        uint32_t *to = out + (size_t)y * (size_t)w;
+        if (!rgba)
+        {
+            memcpy(to, row, (size_t)w * 4);
+            continue;
+        }
+        for (int x = 0; x < w; ++x, row += 4)
+            to[x] = (uint32_t)row[3] << 24 | (uint32_t)row[0] << 16 | (uint32_t)row[1] << 8 | row[2];
+    }
     frames_publish();
     Py_RETURN_TRUE;
 }
@@ -178,7 +189,7 @@ static PyMethodDef methods[] = {
     {"memory", py_memory, METH_NOARGS,
      "The app's heap and the direct memory the core holds (PS5)."},
     {"picture", py_picture, METH_VARARGS,
-     "picture(address, w, h, pitch): XRGB8888 pixels as the newest picture."},
+     "picture(address, w, h, pitch[, rgba]): XRGB8888 (or RGBA32) pixels as the newest picture."},
     {NULL, NULL, 0, NULL},
 };
 

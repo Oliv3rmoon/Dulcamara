@@ -634,7 +634,9 @@ def show_presplash(presplash):
         canvas = pygame.Surface((cw, ch), 0, 32, (0xFF0000, 0xFF00, 0xFF, 0))
         canvas.fill((0, 0, 0))
         canvas.blit(surface, ((cw - w) // 2, (ch - h) // 2))
-        shown = _dulcamara.picture(canvas._pixels_address, cw, ch, canvas.get_pitch())
+        # Ren'Py 8.6's pygame makes every surface RGBA32 whatever masks it is given (red in the lowest byte)
+        rgba = canvas.get_masks()[0] == 0xFF
+        shown = _dulcamara.picture(canvas._pixels_address, cw, ch, canvas.get_pitch(), rgba)
         if shown_pump[0] is None:
             _dulcamara.log(1, "renpy: the presplash, %dx%d, is the picture (%dx%d)%s" % (
                 w, h, cw, ch, "" if shown else ", but it could not be shown"))
@@ -663,10 +665,12 @@ def presplash_start(basedir, gamedir):
     return rv
 
 
-# Ren'Py's presplash files (presplash.png or .jpg, or presplash_foreground and presplash_background, renpy/display/
-# presplash.py), which it looks for with os.path.exists: on Windows, where games are made, in any case; the console's
-# file system tells Presplash.JPG from presplash.jpg. Found here as on Windows, Ren'Py's own order kept.
-PRESPLASH_EXTENSIONS = (".png", ".jpg")
+# Ren'Py's presplash files (presplash.png, .jpg, .webp or .avif, or presplash_foreground and presplash_background,
+# renpy/display/presplash.py), which it looks for with os.path.exists: on Windows, where games are made, in any case;
+# the console's file system tells Presplash.JPG from presplash.jpg. Found here as on Windows, Ren'Py 8.6's own order
+# kept. An .avif one cannot be read (the core's SDL3_image has no AVIF): presplash_start logs that and the game starts
+# without it.
+PRESPLASH_EXTENSIONS = (".png", ".jpg", ".webp", ".avif")
 
 
 def presplash_find_file(base_name, root):
@@ -824,6 +828,17 @@ def movie_texture(channel, mask_channel=None, side_mask=False, mipmap=None):
         video.texture[channel] = tex
         return tex, True
     return video.texture.get(channel, None), False
+
+
+def preload_threads():
+    """Ren'Py 8.6's image decoding threads to ask for (config.preload_threads): DULCAMARA_PRELOAD_THREADS when it is a
+    number, anywhere; else 1 on the console (decoding on the preloader's thread only: up to four more long-lived threads
+    on a console that refuses threads, and a refused one raises from ThreadPoolExecutor.submit inside the preloader);
+    None to leave Ren'Py's own."""
+    setting = os.environ.get("DULCAMARA_PRELOAD_THREADS", "")
+    if setting.isdigit():
+        return int(setting)
+    return 1 if _dulcamara.memory() is not None else None
 
 
 def max_texture_size():
@@ -1065,6 +1080,11 @@ def wrap(module):
         if os.environ.get("DULCAMARA_MIPMAPS") == "0":
             module.max_mipmap_level = 0
             _dulcamara.log(1, "renpy: images have no mipmaps (DULCAMARA_MIPMAPS=0)")
+        threads = preload_threads()
+        if threads is not None:
+            module.preload_threads = threads
+            if threads == 1:
+                _dulcamara.log(1, "renpy: images are decoded on the preloader's thread only (DULCAMARA_PRELOAD_THREADS=1)")
         module.periodic_callbacks.append(log_memory)
         module.periodic_callbacks.append(preload_inline)
         module.periodic_callbacks.append(list_sounds)

@@ -1192,6 +1192,36 @@ class RenpyCoreTest(unittest.TestCase):
                 shutil.copyfile(self.PRESPLASH_JPG, game / "game" / name)
                 self.assert_presplash_jpg_shown(*self.first_picture(game, work))
 
+    def test_a_webp_presplash(self):
+        # Ren'Py 8.6 takes presplash.webp too
+        if "renpy7" in str(self.BUILD):
+            self.skipTest("Ren'Py 7 takes a .png or .jpg presplash only")
+        if not shutil.which("cwebp"):
+            self.skipTest("needs cwebp to make a WebP presplash")
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            game = make_game(work / "Webp")
+            subprocess.run(["cwebp", "-quiet", "-q", "90", str(self.PRESPLASH_JPG), "-o",
+                            str(game / "game/presplash.webp")], check=True, timeout=60)
+            output = self.run_core("start", game, work / "data", env={"RENPY_HEADLESS_VERBOSE": "1"})
+            self.assertIn("the presplash, 400x250, is the picture (1280x720)", output)
+            self.assertNotIn("could not be shown", output)
+
+    def test_one_image_decoder_when_asked(self):
+        # DULCAMARA_PRELOAD_THREADS=1 (the console's default): Ren'Py 8.6 decodes images on its preloader's thread only
+        if "renpy7" in str(self.BUILD):
+            self.skipTest("Ren'Py 7 has no image decoding threads")
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            game = make_game(work / "Decoders")
+            (game / "game/+config.rpy").write_text(
+                "init 1 python:\n"
+                "    dulcamara_test('preload_threads=%d' % config.preload_threads)\n")
+            output = self.run_core("start", game, work / "data",
+                                   env={"DULCAMARA_PRELOAD_THREADS": "1", "RENPY_HEADLESS_VERBOSE": "1"})
+            self.assertIn("DULCAMARA-TEST: preload_threads=1", output)
+            self.assertIn("images are decoded on the preloader's thread only", output)
+
     def test_a_jpg_presplash_progress_bar(self):
         # presplash_foreground and presplash_background (here a JPG, its name in another case): the background first
         with self.case_sensitive_folder() as work:
