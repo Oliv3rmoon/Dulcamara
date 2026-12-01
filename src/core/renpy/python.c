@@ -20,7 +20,7 @@
 #include "input.h"
 #include "log.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -362,11 +362,12 @@ bool python_start(const char *engine_dir, const char *game_dir, const char *save
     hooks_reset();
     audio_close();
     wall_start = wall_now();
-    SDL_SetHint("SDL_VIDEODRIVER", "dummy");
-    SDL_SetHint("SDL_AUDIODRIVER", "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");
     /* SDL drops a controller's presses while it has windows and none of them has the keyboard's focus; Ren'Py's are
      * hidden ones, on SDL's dummy driver */
-    SDL_SetHint("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    /* SDL3 still reads these as a fallback, and a game's own code may look at them */
     setenv("SDL_VIDEODRIVER", "dummy", 1);
     setenv("SDL_AUDIODRIVER", "dummy", 1);
 
@@ -503,7 +504,7 @@ bool python_text_field(float *top, float *bottom)
     return wanted;
 }
 
-/* pygame's event module, which Ren'Py has imported (Ren'Py 8.5's own copy, or pygame_sdl2), or NULL: borrowed */
+/* pygame's event module, which Ren'Py has imported (Ren'Py 8.6's own copy, or pygame_sdl2), or NULL: borrowed */
 static PyObject *pygame_event(void)
 {
     PyObject *modules = PyImport_GetModuleDict();
@@ -512,9 +513,8 @@ static PyObject *pygame_event(void)
 }
 
 /* Text typed, as pygame's own TEXTINPUT event (Event(TEXTINPUT, text=...), given to pygame.event.post), which goes
- * through SDL's queue as an event of pygame's that holds the text itself. An SDL_TEXTINPUT pushed into SDL's queue
- * would lose its text on the build machine, whose SDL2 is sdl2-compat over SDL3 (SDL3's text is a pointer, which a
- * pushed SDL2 event does not bring). */
+ * through SDL's queue as an event of pygame's that holds the text itself, whatever text a pushed SDL event could carry.
+ * TEXTINPUT is SDL3's SDL_EVENT_TEXT_INPUT (0x303, SDL2's SDL_TEXTINPUT's number too). */
 bool python_type_text(const char *utf8)
 {
     pthread_mutex_lock(&state_lock);
@@ -528,7 +528,7 @@ bool python_type_text(const char *utf8)
     PyObject *make = module ? PyObject_GetAttrString(module, "Event") : NULL;
     PyObject *post = module ? PyObject_GetAttrString(module, "post") : NULL;
     PyObject *text = PyUnicode_DecodeUTF8(utf8, (Py_ssize_t)strlen(utf8), "replace");
-    PyObject *args = make && post && text ? Py_BuildValue("(I)", (unsigned)SDL_TEXTINPUT) : NULL;
+    PyObject *args = make && post && text ? Py_BuildValue("(I)", (unsigned)SDL_EVENT_TEXT_INPUT) : NULL;
     PyObject *kwargs = args ? Py_BuildValue("{s:O}", "text", text) : NULL;
     PyObject *event = kwargs ? PyObject_Call(make, args, kwargs) : NULL;
     PyObject *done = event ? PyObject_CallFunctionObjArgs(post, event, NULL) : NULL;

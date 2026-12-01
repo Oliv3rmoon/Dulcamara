@@ -11,7 +11,11 @@
 #include "log.h"
 #include "python.h"
 
-#include <SDL.h>
+#ifdef DR_SDL3
+#include <SDL3/SDL.h> /* Ren'Py 8.6 */
+#else
+#include <SDL.h> /* Ren'Py 7 */
+#endif
 #include <pthread.h>
 #include <stdio.h>
 #include <string.h>
@@ -179,6 +183,29 @@ static void push_key(const Action *a, bool down, bool repeat)
         return;
     SDL_Event e[2];
     SDL_zero(e);
+#ifdef DR_SDL3
+    /* SDL3's text is a pointer: to static storage, one string per character, which SDL leaves alone (it frees only
+     * the temporary memory a thread allocated for its events) */
+    static char texts[128][2];
+    e[0].type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    e[0].key.timestamp = SDL_GetTicksNS(); /* SDL_PeepEvents does not fill it in */
+    e[0].key.down = down;
+    e[0].key.repeat = repeat;
+    e[0].key.scancode = a->code;
+    e[0].key.key = a->sym;
+    e[0].key.mod = SDL_KMOD_NONE;
+    int n = 1;
+    if (down && a->text && (unsigned char)a->text < 128)
+    {
+        char *text = texts[(unsigned char)a->text];
+        text[0] = a->text;
+        e[1].type = SDL_EVENT_TEXT_INPUT;
+        e[1].text.timestamp = e[0].key.timestamp;
+        e[1].text.text = text;
+        n = 2;
+    }
+    SDL_PeepEvents(e, n, SDL_ADDEVENT, 0, 0);
+#else
     e[0].type = down ? SDL_KEYDOWN : SDL_KEYUP;
     e[0].key.timestamp = SDL_GetTicks();
     e[0].key.state = down ? SDL_PRESSED : SDL_RELEASED;
@@ -195,6 +222,7 @@ static void push_key(const Action *a, bool down, bool repeat)
         n = 2;
     }
     SDL_PeepEvents(e, n, SDL_ADDEVENT, 0, 0);
+#endif
 }
 
 static void set_cursor(bool on)
@@ -318,6 +346,15 @@ static void push_skip(void)
     skip_frames = 0;
     SDL_Event e;
     SDL_zero(e);
+#ifdef DR_SDL3
+    e.type = skip_wanted ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+    e.key.down = skip_wanted;
+    e.key.scancode = SDL_SCANCODE_LCTRL;
+    e.key.key = SDLK_LCTRL;
+    e.key.mod = skip_wanted ? SDL_KMOD_LCTRL : SDL_KMOD_NONE;
+    if (SDL_PushEvent(&e))
+        skip_held = skip_wanted;
+#else
     e.type = skip_wanted ? SDL_KEYDOWN : SDL_KEYUP;
     e.key.state = skip_wanted ? SDL_PRESSED : SDL_RELEASED;
     e.key.keysym.scancode = SDL_SCANCODE_LCTRL;
@@ -325,6 +362,7 @@ static void push_skip(void)
     e.key.keysym.mod = skip_wanted ? KMOD_LCTRL : KMOD_NONE;
     if (SDL_PushEvent(&e) == 1)
         skip_held = skip_wanted;
+#endif
 }
 
 void input_set_skip(bool on)
@@ -355,6 +393,15 @@ static void push_button(SDL_Window *window, int x, int y, Uint8 button, bool dow
 {
     SDL_Event e;
     SDL_zero(e);
+#ifdef DR_SDL3
+    e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+    e.button.windowID = SDL_GetWindowID(window);
+    e.button.button = button;
+    e.button.down = down;
+    e.button.clicks = 1;
+    e.button.x = (float)x;
+    e.button.y = (float)y;
+#else
     e.type = down ? SDL_MOUSEBUTTONDOWN : SDL_MOUSEBUTTONUP;
     e.button.windowID = SDL_GetWindowID(window);
     e.button.button = button;
@@ -362,6 +409,7 @@ static void push_button(SDL_Window *window, int x, int y, Uint8 button, bool dow
     e.button.clicks = 1;
     e.button.x = x;
     e.button.y = y;
+#endif
     SDL_PushEvent(&e);
 }
 
@@ -428,7 +476,11 @@ void input_pump(SDL_Window *window, int w, int h)
     if (!window || w <= 0 || h <= 0)
         return;
     if (moved || (left && !button_down) || (right && !right_button_down))
+#ifdef DR_SDL3
+        SDL_WarpMouseInWindow(window, (float)x, (float)y); /* SDL's own mouse: its state and its motion event */
+#else
         SDL_WarpMouseInWindow(window, x, y); /* SDL's own mouse: its state and its motion event */
+#endif
     if (left != button_down)
     {
         push_button(window, x, y, SDL_BUTTON_LEFT, left);

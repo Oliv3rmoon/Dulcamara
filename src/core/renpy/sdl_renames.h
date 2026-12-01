@@ -3,7 +3,7 @@
  * this file). The SDL calls through which Ren'Py draws, keeps time, waits, plays sound and finds controllers are
  * renamed to the core's own (hooks.c). Because the names change before SDL.h is read, SDL's own declarations are
  * renamed too, so the core's functions keep SDL's signatures exactly. The rest of SDL is called as it is, and SDL
- * itself is not compiled with this file.
+ * itself is not compiled with this file. This is Ren'Py 7's (SDL2); Ren'Py 8's is sdl3_renames.h.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #ifndef DR_SDL_RENAMES_H

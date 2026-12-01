@@ -75,6 +75,33 @@ for need in cmake curl make pkg-config tar patch; do
 done
 mkdir -p "$out" "$prefix/include" "$prefix/lib/pkgconfig" "$log" "$out/bin"
 
+# ---- the SDL3 gates, on the host and for the PS5. Ren'Py 8.6's SDL3 calls that the core stands in for are renamed
+# (src/core/renpy/sdl3_renames.h) to its own (hooks_sdl3.c), which must keep SDL3's signatures: the first gate compiles
+# SDL3's declarations, renamed, against the core's (tests/core/renpy_sdl3_hooks_check.c), the second checks that
+# every rename names a function SDL3 has, and the third that Ren'Py's compiled modules reach none of the calls the
+# core must own (an SDL3 call this list does not rename would bypass the core's clock, window, OpenGL or sound).
+sdl3_owned='SDL_(Init|InitSubSystem|GetTicks(NS)?|Delay(NS|Precise)?|AddTimer(NS)?|RemoveTimer|PollEvent|WaitEvent(Timeout)?|CreateWindow(WithProperties)?|GetWindowSize(InPixels)?|SetWindowSize|SetWindowFullscreen|GetWindowFlags|GetDisplay(Usable)?Bounds|Get(Current|Desktop)DisplayMode|GetFullscreenDisplayModes|GL_[A-Za-z]+|OpenAudioDevice(Stream)?|[A-Za-z]*AudioStream[A-Za-z]*|PauseAudioDevice|ResumeAudioDevice|IsGamepad|OpenGamepad|OpenJoystick)'
+check_sdl3_signatures() { # <compiler> <flags>...
+    "$@" -fsyntax-only -Werror "$root/tests/core/renpy_sdl3_hooks_check.c" >"$log/sdl3-signatures.log" 2>&1 || {
+        echo "the core's SDL3 stand-ins do not have SDL3's signatures:" >&2
+        cat "$log/sdl3-signatures.log" >&2
+        exit 1
+    }
+}
+check_sdl3_renames() { # <SDL3's include/SDL3 folder>
+    local name missing=""
+    for name in $(awk '$1 == "#define" && $2 ~ /^SDL_/ && $3 ~ /^dr_/ { print $2 }' "$root/src/core/renpy/sdl3_renames.h"); do
+        grep -q "SDLCALL $name(" "$1"/SDL_*.h || missing+=" $name"
+    done
+    [[ -z $missing ]] || { echo "sdl3_renames.h renames what SDL3 ($1) does not have:$missing" >&2; exit 1; }
+}
+check_sdl3_reach() { # <nm> <archive of Ren'Py's modules>
+    local survivors
+    survivors=$("$1" -u "$2" | awk 'NF { print $NF }' | sed 's/^_//' | { grep -xE "$sdl3_owned" || true; } | sort -u |
+        tr '\n' ' ')
+    [[ -z $survivors ]] || { echo "Ren'Py's modules call SDL3 functions the core must stand in for: $survivors" >&2; exit 1; }
+}
+
 if [[ $target == ps5 ]]; then
     source "$root/tools/renpy/ps5.sh"
     exit 0
@@ -104,7 +131,8 @@ build_fribidi() {
         make -C "$src" install-pkgconfigDATA; } >>"$log/fribidi.log" 2>&1 || fail fribidi
 }
 
-# ---- SDL2_image (zlib), only where the build machine has none: PNG, JPEG and WebP, as Ren'Py uses them.
+# ---- SDL2_image (zlib), Ren'Py 7's (tools/build-renpy7.sh links this prefix), only where the build machine has
+# none: PNG, JPEG and WebP, as Ren'Py uses them.
 build_sdl2_image() {
     pkg-config --exists SDL2_image && return
     echo "==> [renpy] SDL2_image $sdl2_image_version"
@@ -117,6 +145,57 @@ build_sdl2_image() {
         --disable-xcf --disable-qoi --disable-png-shared --disable-jpg-shared --disable-webp-shared) \
         >"$log/sdl2_image.log" 2>&1 || fail sdl2_image
     { make -C "$src" -j"$jobs" && make -C "$src" install; } >>"$log/sdl2_image.log" 2>&1 || fail sdl2_image
+}
+
+# ---- SDL3 (zlib), only where the build machine has none of 3.4 or newer (CI's Ubuntu has none): the parts the PS5's
+# SDL3 has (tools/renpy/ps5.sh: dummy video, the software renderer, events, threads, timers, the dummy joystick), no
+# audio (the core mixes), no GPU or window system.
+sdl3_subsystems=(-DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+    -DSDL_AUDIO=OFF -DSDL_VIDEO=ON -DSDL_RENDER=ON -DSDL_JOYSTICK=ON -DSDL_GPU=OFF -DSDL_CAMERA=OFF -DSDL_HAPTIC=OFF
+    -DSDL_HIDAPI=OFF -DSDL_POWER=OFF -DSDL_SENSOR=OFF -DSDL_DIALOG=OFF -DSDL_TRAY=OFF -DSDL_DUMMYVIDEO=ON
+    -DSDL_OFFSCREEN=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF -DSDL_X11=OFF -DSDL_WAYLAND=OFF
+    -DSDL_KMSDRM=OFF -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_LIBURING=OFF -DSDL_LIBUDEV=OFF -DSDL_DEPS_SHARED=OFF
+    -DSDL_SYSTEM_ICONV=OFF -DSDL_DLOPEN_NOTES=OFF -DSDL_CCACHE=OFF)
+build_sdl3() {
+    pkg-config --exists 'sdl3 >= 3.4.0' && return
+    echo "==> [renpy] SDL3 $sdl3_version"
+    fetch "https://github.com/libsdl-org/SDL/releases/download/release-$sdl3_version/SDL3-$sdl3_version.tar.gz" \
+        "SDL3-$sdl3_version.tar.gz" "$sdl3_hash"
+    unpack "SDL3-$sdl3_version.tar.gz" "$out/work/sdl3"
+    local src="$out/work/sdl3/SDL3-$sdl3_version" generator=() mac=()
+    command -v ninja >/dev/null && generator=(-G Ninja)
+    [[ $(uname -s) == Darwin ]] && mac=(-DSDL_COCOA=OFF -DSDL_METAL=OFF -DSDL_RENDER_METAL=OFF)
+    cmake -S "$src" -B "$out/work/sdl3/build" "${generator[@]}" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_C_COMPILER="$cc" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+        "${sdl3_subsystems[@]}" "${mac[@]}" >"$log/sdl3.log" 2>&1 || fail sdl3
+    { cmake --build "$out/work/sdl3/build" --parallel "$jobs" && cmake --install "$out/work/sdl3/build"; } \
+        >>"$log/sdl3.log" 2>&1 || fail sdl3
+}
+
+# ---- SDL3_image (zlib), only where the build machine has none (Homebrew and Ubuntu have none): the formats SDL2_image
+# 2.6.2 had for Ren'Py (PNG through libpng, JPEG through libjpeg, WebP, and the built-in BMP, GIF, SVG, TGA, PNM, XPM,
+# XV); STRICT fails rather than silently dropping one.
+sdl3_image_formats=(-DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DSDLIMAGE_STRICT=ON
+    -DSDLIMAGE_DEPS_SHARED=OFF -DSDLIMAGE_VENDORED=OFF -DSDLIMAGE_BACKEND_STB=OFF -DSDLIMAGE_BACKEND_IMAGEIO=OFF
+    -DSDLIMAGE_SAMPLES=OFF -DSDLIMAGE_TESTS=OFF -DSDLIMAGE_AVIF=OFF -DSDLIMAGE_JXL=OFF -DSDLIMAGE_TIF=OFF
+    -DSDLIMAGE_LBM=OFF -DSDLIMAGE_PCX=OFF -DSDLIMAGE_XCF=OFF -DSDLIMAGE_QOI=OFF -DSDLIMAGE_WEBP_SAVE=OFF
+    -DSDLIMAGE_GIF_SAVE=OFF -DSDLIMAGE_TGA_SAVE=OFF -DSDLIMAGE_ANI_SAVE=OFF)
+build_sdl3_image() {
+    pkg-config --exists sdl3-image && return
+    echo "==> [renpy] SDL3_image $sdl3_image_version"
+    fetch "https://github.com/libsdl-org/SDL_image/releases/download/release-$sdl3_image_version/SDL3_image-$sdl3_image_version.tar.gz" \
+        "SDL3_image-$sdl3_image_version.tar.gz" "$sdl3_image_hash"
+    unpack "SDL3_image-$sdl3_image_version.tar.gz" "$out/work/sdl3_image"
+    local src="$out/work/sdl3_image/SDL3_image-$sdl3_image_version" generator=() search="$prefix"
+    command -v ninja >/dev/null && generator=(-G Ninja)
+    # the build machine's SDL3 (Homebrew's lib/cmake/SDL3) or this prefix's; Homebrew's keg-only JPEG
+    [[ $(uname -s) == Darwin ]] && command -v brew >/dev/null &&
+        search="$search;$(brew --prefix jpeg-turbo 2>/dev/null);$(brew --prefix)"
+    cmake -S "$src" -B "$out/work/sdl3_image/build" "${generator[@]}" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_C_COMPILER="$cc" -DCMAKE_PREFIX_PATH="$search" \
+        "${sdl3_image_formats[@]}" >"$log/sdl3_image.log" 2>&1 || fail sdl3_image
+    { cmake --build "$out/work/sdl3_image/build" --parallel "$jobs" && cmake --install "$out/work/sdl3_image/build"; } \
+        >>"$log/sdl3_image.log" 2>&1 || fail sdl3_image
 }
 
 # ---- CPython (PSF): static, with the modules of tools/renpy/Setup.local built in. On the build machine it is also
@@ -224,12 +303,14 @@ if ! fresh python "$python_key"; then
     stamp python "$python_key"
 fi
 # The host core's libraries (the PS5 build makes its own).
-libs_key="libs-2 $ffmpeg_version $assimp_version $fribidi_version $sdl2_image_version $(
-    recipe build_fribidi build_sdl2_image build_ffmpeg build_assimp) $(
+libs_key="libs-3 $ffmpeg_version $assimp_version $fribidi_version $sdl2_image_version $sdl3_version $sdl3_image_version $(
+    recipe build_fribidi build_sdl2_image build_sdl3 build_sdl3_image build_ffmpeg build_assimp) $(
     digest "$root"/tools/patches/ffmpeg-4.3.1-*.diff)"
 if [[ $target == host ]] && ! fresh libs "$libs_key"; then
     build_fribidi
-    build_sdl2_image
+    build_sdl2_image # Ren'Py 7's
+    build_sdl3
+    build_sdl3_image
     build_ffmpeg
     build_assimp
     stamp libs "$libs_key"
@@ -241,7 +322,7 @@ fi
 # inittab. Two optional modules are left out: tinyfiledialogs (renpy.tfd, desktop file dialogs; in src/Setup.tfd
 # now) and renpy.gl2.live2dmodel, which needs Live2D's Cubism SDK (not free to give away; Ren'Py's own builds add it
 # only where it is installed).
-sdl_cflags() { pkg-config --cflags sdl2 SDL2_image freetype2 harfbuzz fribidi libpng libjpeg libwebp zlib; }
+sdl_cflags() { pkg-config --cflags sdl3 sdl3-image freetype2 harfbuzz fribidi libpng libjpeg libwebp zlib; }
 build_generate() {
     echo "==> [renpy] Ren'Py's modules as C (Cython $("$out/bin/cython" --version 2>&1 | awk '{print $NF}'))"
     local src="$out/renpy-src" generated
@@ -301,7 +382,7 @@ build_modules() {
     mkdir -p "$objects"
     : >"$log/modules.log"
     # this build's own headers first: the build machine may have other versions (Homebrew's FFmpeg)
-    local cflags=(-O2 -g -fPIC -w -fno-strict-aliasing -include "$root/src/core/renpy/sdl_renames.h"
+    local cflags=(-O2 -g -fPIC -w -fno-strict-aliasing -include "$root/src/core/renpy/sdl3_renames.h"
         -I"$src/src" -I"$generated" -I"$prefix/include" $("$out/python/bin/python3.12-config" --includes)
         $(sdl_cflags))
     # compile every source once, $jobs at a time
@@ -381,15 +462,19 @@ if [[ $target == engine ]]; then
     echo "==> [renpy] the engine in $out/assets/renpy8, and Ren'Py's modules as C"
     exit 0
 fi
-modules_key="modules-5 $generate_key $libs_key $(recipe build_modules sdl_cflags) $(
-    digest "$root/src/core/renpy/sdl_renames.h")"
+modules_key="modules-6 $generate_key $libs_key $(recipe build_modules sdl_cflags) $(
+    digest "$root/src/core/renpy/sdl3_renames.h")"
 if ! fresh modules "$modules_key"; then
     build_modules
     stamp modules "$modules_key"
 fi
+check_sdl3_signatures "$cc" -I"$prefix/include" $(sdl_cflags)
+check_sdl3_renames "$(pkg-config --variable=includedir sdl3)/SDL3"
+check_sdl3_reach nm "$out/librenpy-modules.a"
 echo "==> [renpy] $(wc -l <"$out/modules.txt" | tr -d ' ') Ren'Py modules built in, the engine in $out/assets/renpy8"
 
-# ---- the core and its checks: always rebuilt (a few seconds). The core's own C is warning-free.
+# ---- the core and its checks: always rebuilt (a few seconds). The core's own C is warning-free. Ren'Py 8.6's core
+# is the SDL3 one: hooks_sdl3.c, and input.c built with DR_SDL3.
 libretro="$root/third_party/easyrpg-player/builds/libretro/libretro-common/include"
 [[ -f $libretro/libretro.h ]] || { echo "libretro.h is missing: run 'git submodule update --init third_party/easyrpg-player'" >&2; exit 2; }
 check="$out/core-check"
@@ -409,8 +494,8 @@ echo "==> [renpy] the core's checks"
 
 echo "==> [renpy] the core and its headless frontend"
 objects=()
-for f in core python hooks input log handoff frames audio gl; do
-    "$cc" "${own_flags[@]}" -I"$libretro" $("$out/python/bin/python3.12-config" --includes) $(sdl_cflags) \
+for f in core python hooks_sdl3 input log handoff frames audio gl; do
+    "$cc" "${own_flags[@]}" -DDR_SDL3=1 -I"$libretro" $("$out/python/bin/python3.12-config" --includes) $(sdl_cflags) \
         -c "$root/src/core/renpy/$f.c" -o "$check/$f.o" >>"$log/core.log" 2>&1 || fail core
     objects+=("$check/$f.o")
 done
@@ -428,12 +513,12 @@ done
 # archives of its own build, which python/lib/modules holds. Before the other libraries, so that their folders
 # (Homebrew's lib, which may hold another OpenSSL) come after the ones Python was built with.
 python_modlibs=$("$py" -c "import sysconfig; print(' '.join(w for w in sysconfig.get_config_var('LOCALMODLIBS').split() if not w.endswith('.a')))")
-# Ren'Py's modules, then what they use: FFmpeg, Assimp, SDL2_image and SDL2, the text libraries, Python.
+# Ren'Py's modules, then what they use: FFmpeg, Assimp, SDL3_image and SDL3, the text libraries, Python.
 "$cxx" -o "$check/renpy-headless" "$check/renpy_headless.o" "${objects[@]}" "$check/gl_backend.o" \
     "$check/inittab.o" "$out/librenpy-modules.a" \
     -L"$prefix/lib" -lavformat -lavcodec -lswscale -lswresample -lavutil -lassimp \
     $("$out/python/bin/python3.12-config" --embed --ldflags) "$out"/python/lib/modules/*.a $python_modlibs \
-    $(pkg-config --libs SDL2_image sdl2 freetype2 harfbuzz fribidi libpng libjpeg libwebp zlib) \
+    $(pkg-config --static --libs sdl3-image sdl3) $(pkg-config --libs freetype2 harfbuzz fribidi libpng libjpeg libwebp zlib) \
     "${gl_libs[@]}" -pthread -lm \
     >>"$log/core.log" 2>&1 || fail core
 # ---- Ren'Py's common scripts, compiled into the engine by Ren'Py's own compile command, run by the core: the console's
