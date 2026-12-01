@@ -35,7 +35,7 @@ From PacBrew (https://github.com/ps5-payload-dev/pacbrew-repo), each under its o
   be replaced and the program relinked.
 
 Ren'Py 8 and Ren'Py 7 (the libretro cores that run visual novels; their engines are assets/renpy8 and assets/renpy7)
-  Ren'Py 8.5.3 and 7.8.7 - MIT License, with LGPL parts - LICENSE-RenPy.rst, LICENSE-RenPy7.rst
+  Ren'Py 8.6.2 and 7.8.7 - MIT License, with LGPL parts - LICENSE-RenPy.rst, LICENSE-RenPy7.rst
   https://www.renpy.org - by Tom Rothamel and the Ren'Py contributors. The cores' own code (src/core/renpy) is
   GPL-3.0-or-later.
   With them: CPython 3.12.8 and 2.7.18 (PSF License - LICENSE-Python.txt, LICENSE-Python2.txt); pygame_sdl2
@@ -44,8 +44,11 @@ Ren'Py 8 and Ren'Py 7 (the libretro cores that run visual novels; their engines 
   5.4.3 (BSD-3-Clause - LICENSE-Assimp.txt); ps5-opengl 1.0.2, with Mesa (MIT - LICENSE-ps5-opengl.txt,
   NOTICES-ps5-opengl.md); the Python packages in each engine's lib/site-packages, each with its licence in its
   dist-info (or egg-info) folder - among them chardet (LGPL-2.1-or-later), shipped with its source.
-  From PacBrew, inside the cores: SDL2 and SDL2_image (zlib licence - LICENSE-SDL2.txt), FreeType (FreeType
-  licence), HarfBuzz (MIT), GNU FriBidi (LGPL-2.1-or-later), libpng (libpng licence), libjpeg-turbo (IJG and
+  Built from source for Ren'Py 8's core: SDL3 3.4.18 and SDL3_image 3.4.8 (zlib licence - LICENSE-SDL3.txt,
+  LICENSE-SDL3_image.txt), FreeType 2.13.3 (FreeType licence - LICENSE-FreeType.txt) and Brotli 1.2.1 (MIT -
+  LICENSE-brotli.txt).
+  From PacBrew, inside Ren'Py 7's core: SDL2 and SDL2_image (zlib licence - LICENSE-SDL2.txt) and FreeType
+  (FreeType licence). From PacBrew, inside both cores: HarfBuzz (MIT), GNU FriBidi (LGPL-2.1-or-later), libpng (libpng licence), libjpeg-turbo (IJG and
   BSD-3-Clause - LICENSE-libjpeg-turbo.md), libwebp (BSD-3-Clause), zlib, bzip2 (bzip2 licence), xz (0BSD and
   public domain - LICENSE-xz.txt), OpenSSL (Apache-2.0 - LICENSE-Apache-2.0.txt) and GNU libiconv
   (LGPL-2.1-or-later). LICENSE-RenPy.rst holds the texts of the IJG, bzip2 and libwebp licences.

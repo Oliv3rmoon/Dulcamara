@@ -197,7 +197,7 @@ static const Row RENPY_ROWS[] = {
      NULL, K_INFO, 0, NULL, 0, NULL, A_NONE, -1},
     {"Dulcamara's menu: {Options} held for 0.6 s. A short press of {Options} is the game's menu.", NULL, K_INFO, 0,
      NULL, 0, NULL, A_NONE, -1},
-    {"Saves: saves/renpy in the selected library. Ren'Py 8 games run on Ren'Py 8.5, Ren'Py 7 and 6 games on 7.8; a second one "
+    {"Saves: saves/renpy in the selected library. Ren'Py 8 games run on Ren'Py 8.6, Ren'Py 7 and 6 games on 7.8; a second one "
      "starts the app again.",
      NULL, K_INFO, 0, NULL, 0, NULL, A_NONE, -1},
 };
@@ -257,7 +257,7 @@ static const Row ABOUT[] = {
     {"PS5 title ID " NP_TITLE_ID, NULL, K_INFO, 0, NULL, 0, NULL, A_NONE, -1},
     {"Games run on EasyRPG Player (GPL-3.0-or-later) and liblcf (MIT), by the EasyRPG team.", NULL, K_INFO, 0, NULL,
      0, NULL, A_NONE, -1},
-    {"Ren'Py games run on Ren'Py 8.5 (MIT) by Tom Rothamel and its contributors, in Python 3.12 (PSF), with FFmpeg "
+    {"Ren'Py games run on Ren'Py 8.6 (MIT) by Tom Rothamel and its contributors, in Python 3.12 (PSF), with FFmpeg "
      "(LGPL-2.1); Ren'Py 7 and 6 games on Ren'Py 7.8, in Python 2.7 (PSF), with pygame_sdl2 (zlib).", NULL, K_INFO, 0,
      NULL, 0, NULL, A_NONE, -1},
     {"Built on Mandrake (formerly Nightshade Station): darkxex's SwanStationPS5 on BlackBearReloaded's boilerplate.", NULL, K_INFO,
