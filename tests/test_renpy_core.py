@@ -251,7 +251,9 @@ class RenpyCoreTest(unittest.TestCase):
             raise AssertionError(f"{cls.SCRIPT} host failed:\n" + build.stdout[-4000:] + build.stderr[-4000:])
         print(build.stdout.strip().splitlines()[-1])
 
-    def run_core(self, mode, game, data, *more, env=None, cwd=None):
+    def run_core(self, mode, game, data, *more, env=None, cwd=None, with_stderr=False):
+        # with_stderr: the core's standard error follows its output (a preloaded library's lines, such as the
+        # thread refuser's, are written there)
         headless, assets = self.BUILD / "core-check/renpy-headless", self.BUILD / "assets"
         result = subprocess.run([str(headless), str(assets), mode, str(game), str(data), *map(str, more)],
                                 capture_output=True, text=True, errors="replace", timeout=600, check=False,
@@ -261,7 +263,7 @@ class RenpyCoreTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout[-6000:] + result.stderr[-3000:])
         self.assertIn("PASS", result.stdout)
         self.assertNotIn("did not stop", result.stdout, "the core stopped Ren'Py within its ten seconds")
-        return result.stdout
+        return result.stdout + result.stderr if with_stderr else result.stdout
 
     def play_and_check(self, game, data):
         output = self.run_core("play", game, data)
@@ -716,11 +718,16 @@ class RenpyCoreTest(unittest.TestCase):
                 work = Path(directory)
                 output = self.run_core("start", make_game(work / "Refused"), work / "data",
                                        env={**refuse, "DULCAMARA_REFUSE_THREADS": f"only:{refused}",
-                                            "RENPY_HEADLESS_VERBOSE": "1"})
+                                            "RENPY_HEADLESS_VERBOSE": "1"}, with_stderr=True)
                 self.assertIn("DULCAMARA-TEST: started", output, refused)
                 self.assertIn("sound: playing", output, refused)
                 if said:
                     self.assertRegex(output, said, refused)
+                else:
+                    # the surface-destruction thread was the one refused, and the preloader was given its thread
+                    # at once
+                    self.assertRegex(output, r"refuse-threads: refused thread 2\b", refused)
+                    self.assertNotRegex(output, r"\(preloader\) on try", refused)
                 self.assertNotIn("Ren'Py reported an error", output, refused)
 
     def test_images_are_preloaded_without_the_preloaders_thread(self):

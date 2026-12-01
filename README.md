@@ -7,14 +7,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Oliv3rmoon/Dulcamara/releases/tag/v2.1.5"><img src="https://img.shields.io/github/v/release/Oliv3rmoon/Dulcamara?color=e61e3a&label=eclipse" alt="Latest release"></a>
+  <a href="https://github.com/Oliv3rmoon/Dulcamara/releases/tag/v2.1.6"><img src="https://img.shields.io/github/v/release/Oliv3rmoon/Dulcamara?color=e61e3a&label=eclipse" alt="Latest release"></a>
   <a href="https://discord.gg/pSqgRU3YP9"><img src="https://img.shields.io/badge/discord-nightly-5865F2?logo=discord&logoColor=white" alt="Discord: nightly"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-222222" alt="License: GPL-3.0-or-later"></a>
   <a href="https://buymeacoffee.com/oliv3rmoon"><img src="https://img.shields.io/badge/buy%20me%20a%20coffee-e5484d?logo=buymeacoffee&logoColor=white" alt="Buy me a coffee"></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Oliv3rmoon/Dulcamara/releases/tag/v2.1.5"><strong>Download Eclipse 2.1.5 (PS5)</strong></a> ·
+  <a href="https://github.com/Oliv3rmoon/Dulcamara/releases/tag/v2.1.6"><strong>Download Eclipse 2.1.6 (PS5)</strong></a> ·
   <a href="https://github.com/Oliv3rmoon/Dulcamara/releases">All releases</a> ·
   <a href="https://discord.gg/pSqgRU3YP9">Join nightly</a>
 </p>
@@ -26,7 +26,7 @@
 </p>
 
 > [!NOTE]
-> **Dulcamara Eclipse 2.1.5 (`PPSA75483`)** is now out as a public release. Restores PS5 `/data` unlock (`PPSA75483` `lapy.elf` helper), instant settings saves, and USB/extended-storage portable libraries (`/mnt/ext0`–`/mnt/ext1`), and adds PS5 Control Center/force-close Vulkan teardown, auto-relaunch handoff cleanup, `ENOSYS` save backup & itch.io Shelf download compatibility, Ren'Py HD bilinear scaling & letterboxing fixes, HTTPS socket-deadline recovery for parallel updaters (*Champion of Realms*), non-blocking mixer-lock audio top-ups with an adaptive cushion, and triple-buffered Vulkan game frames. Grab **[PPSA75483.zip](https://github.com/Oliv3rmoon/Dulcamara/releases/download/v2.1.5/PPSA75483.zip)** (with [matching source](https://github.com/Oliv3rmoon/Dulcamara/releases/download/v2.1.5/Dulcamara-Eclipse-2.1.5-source.tar.zst) and [SHA-256 sums](https://github.com/Oliv3rmoon/Dulcamara/releases/download/v2.1.5/SHA256SUMS)) and share console feedback in [nightly](https://discord.gg/pSqgRU3YP9).
+> **Dulcamara Eclipse 2.1.6 (`PPSA75483`)** moves Ren'Py 8 games to **Ren'Py 8.6.2** (from 8.5.3) on SDL3, with the fixes that move needs; it has not been run on a PS5 before release ([release notes](docs/releases/2.1.6.md)). It builds on 2.1.5, which restored PS5 `/data` unlock (`PPSA75483` `lapy.elf` helper), instant settings saves, and USB/extended-storage portable libraries (`/mnt/ext0`–`/mnt/ext1`), and adds PS5 Control Center/force-close Vulkan teardown, auto-relaunch handoff cleanup, `ENOSYS` save backup & itch.io Shelf download compatibility, Ren'Py HD bilinear scaling & letterboxing fixes, HTTPS socket-deadline recovery for parallel updaters (*Champion of Realms*), non-blocking mixer-lock audio top-ups with an adaptive cushion, and triple-buffered Vulkan game frames. Grab **[PPSA75483.zip](https://github.com/Oliv3rmoon/Dulcamara/releases/download/v2.1.6/PPSA75483.zip)** (with [matching source](https://github.com/Oliv3rmoon/Dulcamara/releases/download/v2.1.6/Dulcamara-Eclipse-2.1.6-source.tar.zst) and [SHA-256 sums](https://github.com/Oliv3rmoon/Dulcamara/releases/download/v2.1.6/SHA256SUMS)) and share console feedback in [nightly](https://discord.gg/pSqgRU3YP9).
 
 <p align="center">
   <img src="docs/images/eclipse-2.1.5-story.jpg" width="32.5%" alt="Dulcamara Eclipse 2.1.5 Story mode library">
@@ -47,13 +47,13 @@
 
 ## Install
 
-1. Download **`PPSA75483.zip`** from the [Eclipse 2.1.5 release](https://github.com/Oliv3rmoon/Dulcamara/releases/tag/v2.1.5) and extract it.
+1. Download **`PPSA75483.zip`** from the [Eclipse 2.1.6 release](https://github.com/Oliv3rmoon/Dulcamara/releases/tag/v2.1.6) and extract it.
 2. Copy the **`PPSA75483`** folder to `/data/homebrew/` on your PS5 over FTP and set permissions to `777` recursively. *(If you have an older `PPSA99010` folder or vkQuake installed, leave it untouched.)*
 3. Restart ShadowMountPlus (or the console) and open **Dulcamara Eclipse** from the home screen.
 4. Copy your RPG Maker or Ren'Py game folders (or `.zip` archives) into `/data/dulcamara/games/`, then press **Square** to scan.
 
 > [!TIP]
-> **Keep your library off internal storage (USB or extended drive):** extract [`Dulcamara-USB-library.zip`](https://github.com/Oliv3rmoon/Dulcamara/releases/download/v2.1.5/Dulcamara-USB-library.zip) to the root of one USB or extended drive (creating `dulcamara/portable.txt` and `dulcamara/games/`), connect it, and press **Square** in the library.
+> **Keep your library off internal storage (USB or extended drive):** extract [`Dulcamara-USB-library.zip`](https://github.com/Oliv3rmoon/Dulcamara/releases/download/v2.1.6/Dulcamara-USB-library.zip) to the root of one USB or extended drive (creating `dulcamara/portable.txt` and `dulcamara/games/`), connect it, and press **Square** in the library.
 
 <details>
 <summary>Controls quick reference</summary>
