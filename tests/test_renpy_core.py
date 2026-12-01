@@ -238,6 +238,9 @@ class RenpyCoreTest(unittest.TestCase):
     # the build script and its host build (tests/test_renpy7_core.py runs the same tests on Ren'Py 7's)
     SCRIPT = "tools/build-renpy.sh"
     BUILD = ROOT / "build/renpy-host"
+    # the number of Ren'Py's image preloader among the threads the core's run asks for (1 is the core's own): Ren'Py
+    # 8.6's pygame starts its surface-destruction thread first, as it is imported (Ren'Py 7's pygame_sdl2 has none)
+    PRELOADER_THREAD = 3
 
     @classmethod
     def setUpClass(cls):
@@ -319,6 +322,8 @@ class RenpyCoreTest(unittest.TestCase):
             for archive in list(engine.glob("lib/python3*.zip")) + list(engine.glob("lib/python27.zip")):
                 with zipfile.ZipFile(archive) as z:
                     for name in z.namelist():
+                        if os.path.basename(name).startswith("_sysconfigdata"):
+                            continue  # CPython's record of how it was built: its folders are data there, not names
                         data, checked = z.read(name), checked + 1
                         found += [f"{archive}:{name}" for needle in needles if needle in data]
         self.assertGreater(checked, 100)
@@ -600,15 +605,27 @@ class RenpyCoreTest(unittest.TestCase):
             self.assertLessEqual(int(more.group(1)), 2, "each sound's file is closed as it ends")
 
     FONT_ROWS = 80  # each line of the font test this many pixels below the one before, from 20
+    # Ren'Py's own line drew 3564 white pixels on the first run (Ren'Py 8.6.2, WOFF2, macOS): an unread font draws none
+    OWN_FONT_FLOOR = 2000
 
     def test_text_in_each_kind_of_font(self):
         # Ren'Py 7 games on the console showed missing text. Each way a game gives a font is drawn here, a line of white
         # text on black in each: Ren'Py's own (the measure), a font named in another case than its file's (as a
         # game made on Windows names it), one in the game's archive, the second face of a collection (.ttc), one in CFF
         # outlines (.otf, where this system has one); as Ren'Py makes images ready and as the console does (on the
-        # CPU, copies written back). Each line must be drawn about as much as Ren'Py's own.
+        # CPU, copies written back). Each line must be drawn about as much as Ren'Py's own, and Ren'Py's own (WOFF2 since
+        # Ren'Py 8.6: FreeType reads it through Brotli) at least OWN_FONT_FLOOR white pixels.
         common = next((self.BUILD / "assets").glob("*/renpy/common"))
-        dejavu, bold = (common / "DejaVuSans.ttf").read_bytes(), (common / "DejaVuSans-Bold.ttf").read_bytes()
+        pair = next(((a, b) for a, b in ((common / "DejaVuSans.ttf", common / "DejaVuSans-Bold.ttf"),
+                                          (Path("/System/Library/Fonts/Supplemental/Arial.ttf"),
+                                           Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf")),
+                                          (Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+                                           Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")))
+                     if a.is_file() and b.is_file()), None)
+        if pair is None:
+            self.skipTest("needs a TrueType pair: Ren'Py 8.6 ships its fonts as WOFF2, and this system has neither "
+                          "Arial nor DejaVu Sans")
+        dejavu, bold = pair[0].read_bytes(), pair[1].read_bytes()
         otf = next((Path(p) for p in OTF_FONTS if Path(p).is_file()), None)
         rows = [("own", None), ("case", "FONTS/dejavu mixed CASE.ttf"), ("archive", "fonts/archived.ttf"),
                 ("collection", "1@fonts/pair.ttc")] + ([("otf", "fonts/cff.otf")] if otf else [])
@@ -646,6 +663,7 @@ class RenpyCoreTest(unittest.TestCase):
                     white += sum(1 for x in range(0, 900 * 4, 4) if min(line[x], line[x + 1], line[x + 2]) > 200)
                 drawn[name] = white
             print(f"fonts (on the CPU: {console}): white pixels of each line {drawn}" + ("" if otf else "; no .otf here"))
+            self.assertGreater(drawn["own"], self.OWN_FONT_FLOOR, drawn)
             for name, white in drawn.items():
                 self.assertGreater(white, drawn["own"] * 0.5, (name, drawn))
 
@@ -675,15 +693,25 @@ class RenpyCoreTest(unittest.TestCase):
         refuse = build_thread_refuser(Path(tempfile.mkdtemp()))
         if refuse is None:
             self.skipTest("needs a C compiler that makes a preloadable library")
-        # The threads Ren'Py asks for as it loads, in order: 1 its own (the core's), 2 the preloader, 3 the save
-        # scanner, 4 the scanner again (Ren'Py starts it over once the game's scripts are loaded), 5 the sound's
-        # periodic work. A thread refused once is asked for again and given; refused the five times it is asked for,
-        # the game goes on without it.
-        for refused, said in (("2", r"the console gave a thread \(preloader\) on try 2"),
-                              ("2,3,4,5,6", r"the console gave Ren'Py's image preloader no thread"),
-                              ("3,4,5,6,7", r"the console gave Ren'Py's save scanner no thread"),
-                              ("4,5,6,7,8", r"the console gave Ren'Py's save scanner no thread"),
-                              ("5,6,7,8,9", r"the console gave Ren'Py's sound's periodic work no thread")):
+        # The threads Ren'Py asks for as it loads, in order: 1 its own (the core's), on Ren'Py 8.6 then pygame's
+        # surface destruction (an SDL thread, started as renpy.pygame is imported: refused, surfaces are freed where
+        # they are released, tools/patches/renpy8-surface-deallocation-no-thread.diff, and nothing is logged), then
+        # the preloader (PRELOADER_THREAD), the save scanner, the scanner again (Ren'Py starts it over once the game's
+        # scripts are loaded), the sound's periodic work. A thread refused once is asked for again and given; refused
+        # the five times it is asked for, the game goes on without it.
+        p = self.PRELOADER_THREAD
+
+        def run(first):
+            return ",".join(str(n) for n in range(first, first + 5))
+
+        cases = [(str(p), r"the console gave a thread \(preloader\) on try 2"),
+                 (run(p), r"the console gave Ren'Py's image preloader no thread"),
+                 (run(p + 1), r"the console gave Ren'Py's save scanner no thread"),
+                 (run(p + 2), r"the console gave Ren'Py's save scanner no thread"),
+                 (run(p + 3), r"the console gave Ren'Py's sound's periodic work no thread")]
+        if p == 3:
+            cases.append(("2", None))  # Ren'Py 8.6's surface-destruction thread
+        for refused, said in cases:
             with tempfile.TemporaryDirectory() as directory:
                 work = Path(directory)
                 output = self.run_core("start", make_game(work / "Refused"), work / "data",
@@ -691,7 +719,8 @@ class RenpyCoreTest(unittest.TestCase):
                                             "RENPY_HEADLESS_VERBOSE": "1"})
                 self.assertIn("DULCAMARA-TEST: started", output, refused)
                 self.assertIn("sound: playing", output, refused)
-                self.assertRegex(output, said, refused)
+                if said:
+                    self.assertRegex(output, said, refused)
                 self.assertNotIn("Ren'Py reported an error", output, refused)
 
     def test_images_are_preloaded_without_the_preloaders_thread(self):
@@ -707,7 +736,8 @@ class RenpyCoreTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             game = soak.make_soak_game(work / "Soak")
-            env = {**refuse, "DULCAMARA_REFUSE_THREADS": "only:2,3,4,5,6", "DULCAMARA_TEST_SOAK": "60",
+            preloader = ",".join(str(self.PRELOADER_THREAD + n) for n in range(5))
+            env = {**refuse, "DULCAMARA_REFUSE_THREADS": "only:" + preloader, "DULCAMARA_TEST_SOAK": "60",
                    "RENPY_HEADLESS_FRAME_USEC": str(soak.FRAME_USEC), "DULCAMARA_SOAK_EVERY": "10",
                    "DULCAMARA_SOAK_CACHE_MB": "8", "RENPY_HEADLESS_VERBOSE": "1"}
             output = self.run_core("soak", game, work / "data", env=env)

@@ -24,6 +24,7 @@ except ImportError:  # unittest discover -s tests
 class Renpy7CoreTest(renpy8.RenpyCoreTest):
     SCRIPT = "tools/build-renpy7.sh"
     BUILD = renpy8.ROOT / "build/renpy7-host"
+    PRELOADER_THREAD = 2  # pygame_sdl2 starts no thread of its own before it
     test_the_core_checks = None
     test_archived_compiled_package = None  # Python 3 bytecode is specific to Ren'Py 8.
     # the Ren'Py 7 line changed its volume sliders at 7.6

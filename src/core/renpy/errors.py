@@ -204,20 +204,27 @@ class ArchivePart(object):
 
 def sound_source(file):
     """Where a file Ren'Py's sound is to play comes from: (path, offset, length) for a part of an archive (renpy.loader
-    gives it as an RWopsIO of the archive, in an io.BufferedReader), else None; and a word on it for the log."""
+    gives it as an IOSubFile of the archive, in an io.BufferedReader), else None; and a word on it for the log."""
     raw = file
     try:
         while True:
             raw = raw.raw
     except AttributeError:
         pass
-    path, base, length = (getattr(raw, a, None) for a in ("name", "base", "length"))
+    path, base, length = (getattr(raw, a, None) for a in ("path", "base", "length"))
+    if not isinstance(path, str):  # an object with no path of its own (Ren'Py 8.6's IOBuffer, say): its name
+        path = getattr(raw, "name", None)
     if not isinstance(path, str):
         return None, "from a %s" % type(raw).__name__
     if base is None or length is None:
         return None, ("from the file %s" if os.path.isfile(path) else "from %s") % path
     how = "read into memory" if length <= SOUND_IN_MEMORY else "read through Python"
     return (path, base, length), "from %s at %d (%d bytes), %s" % (os.path.basename(path), base, length, how)
+
+
+def memory_file(data, name):
+    """A file of Ren'Py's from bytes in memory, as Ren'Py's own sound takes it (Ren'Py 8.6's IOBuffer)."""
+    return sys.modules["renpy.loader"].IOBuffer(data, name=name)
 
 
 def sound_file(file, part):
@@ -227,7 +234,7 @@ def sound_file(file, part):
         if length <= SOUND_IN_MEMORY:
             with open(path, "rb") as f:
                 f.seek(base)
-                rv = sys.modules["renpy.loader"].RWopsIO.from_buffer(f.read(length), name=path)
+                rv = memory_file(f.read(length), path)
         else:
             rv = ArchivePart(path, base, length)
     except Exception as e:
@@ -367,7 +374,7 @@ def silence():
         out.writeframes(b"\0" * (48000 * 4))
         out.close()
         silent_wav.append(data.getvalue())
-    return sys.modules["renpy.loader"].RWopsIO.from_buffer(silent_wav[0], name="silence.wav")
+    return memory_file(silent_wav[0], "silence.wav")
 
 
 last_sound = {}
@@ -770,6 +777,22 @@ def image_failed(image, e):
         pass
 
 
+def image_cache_quit(cache):
+    """Ren'Py 8.6's image cache quit, then its image decoding threads (config.preload_threads) ended too. Ren'Py leaves
+    their pool to the interpreter's exit, and the core waits for every Python thread before Python ends (the next game
+    starts in the same process): an idle pool held the stop for its ten seconds and called it unsafe."""
+    try:
+        return originals["image_cache_quit"](cache)
+    finally:
+        pool = getattr(cache, "decode_pool", None)
+        if pool is not None:
+            cache.decode_pool = None
+            try:
+                pool.shutdown(wait=True)
+            except Exception as e:
+                _dulcamara.log(2, "renpy: Ren'Py's image decoding threads did not end: %s" % describe(e))
+
+
 def open_files():
     """how many files the process has open (of the first 4096)"""
     count = 0
@@ -943,7 +966,15 @@ def preload_inline():
     preloader["passes"] += 1
     cache.in_preload_pass = True
     try:
-        cache.preload_thread_pass()
+        rv = cache.preload_thread_pass()
+        if hasattr(rv, "send"):
+            # Ren'Py 8.6's pass is a generator (it yields on the web), which its thread runs with run_sync; run_sync
+            # does not nest, so a pass asked for inside one waits for the next periodic callback
+            asynctask = sys.modules["renpy.asynctask"]
+            if getattr(getattr(asynctask, "_sync_state", None), "running", False):
+                rv.close()
+            else:
+                asynctask.run_sync(rv)
     finally:
         cache.in_preload_pass = False
 
@@ -1106,6 +1137,8 @@ def wrap(module):
     elif module.__name__ == "renpy.display.im" and "image_get" not in originals:
         originals["image_get"] = module.Cache.get
         module.Cache.get = image_get
+        originals["image_cache_quit"] = module.Cache.quit
+        module.Cache.quit = image_cache_quit
     elif module.__name__ == "renpy.log" and "log_write" not in originals:
         originals["log_write"] = module.LogFile.write
         module.LogFile.write = log_write
