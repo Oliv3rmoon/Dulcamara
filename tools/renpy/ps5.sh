@@ -9,9 +9,11 @@
 #   build/renpy-ps5/assets/renpy8   the engine, shipped beside eboot.bin
 #
 # The compiler is the payload SDK's prospero-clang (it links test programs, which autoconf's checks need), from a copy
-# of the SDK under the build folder, whose path has no spaces. PacBrew gives SDL2, SDL2_image, FreeType, HarfBuzz,
-# fribidi, libpng, libjpeg, libwebp, zlib, bzip2, xz and OpenSSL; ps5-opengl 1.0.2 (the SDK Nightshade pins) gives
-# OpenGL. Both are inside the core's object, so their symbols cannot meet the app's (its RADV is Mesa too).
+# of the SDK under the build folder, whose path has no spaces. PacBrew gives HarfBuzz, fribidi, libpng, libjpeg,
+# libwebp, zlib, bzip2, xz and OpenSSL; PacBrew has no SDL3 and its FreeType cannot read WOFF2 (Ren'Py 8.6's default
+# fonts), so SDL3, SDL3_image, FreeType and Brotli are built here from pinned tarballs. ps5-opengl 1.0.2 (the SDK
+# Nightshade pins) gives OpenGL. All are inside the core's object, so their symbols cannot meet the app's (its RADV is
+# Mesa too).
 
 host=$(cd "$root/build/renpy-host" && pwd -P)
 hostpy="$host/python/bin/python3.12"
@@ -127,14 +129,8 @@ build_ffmpeg_ps5() {
     fi
 }
 
-# ---- Assimp for the PS5, through a CMake toolchain like tools/build-easyrpg.sh's (CMake's checks only compile).
-build_assimp_ps5() {
-    echo "==> [renpy ps5] Assimp $assimp_version"
-    fetch "https://github.com/assimp/assimp/archive/refs/tags/v$assimp_version.tar.gz" \
-        "assimp-$assimp_version.tar.gz" "$assimp_hash"
-    unpack "assimp-$assimp_version.tar.gz" "$out/work/assimp"
-    local src="$out/work/assimp/assimp-$assimp_version" generator=()
-    command -v ninja >/dev/null && generator=(-G Ninja -DCMAKE_MAKE_PROGRAM="$(command -v ninja)")
+# ---- a CMake toolchain like tools/build-easyrpg.sh's (CMake's checks only compile), for Assimp, Brotli and SDL3_image
+write_ps5_cmake() {
     cat >"$out/ps5.cmake" <<EOF
 set(CMAKE_SYSTEM_NAME FreeBSD)
 set(CMAKE_SYSTEM_PROCESSOR x86_64)
@@ -152,7 +148,19 @@ set(CMAKE_FIND_USE_SYSTEM_ENVIRONMENT_PATH OFF)
 set(CMAKE_FIND_USE_PACKAGE_REGISTRY OFF)
 set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
 EOF
-    cmake -S "$src" -B "$out/work/assimp/build" "${generator[@]}" -DCMAKE_TOOLCHAIN_FILE="$out/ps5.cmake" \
+}
+write_ps5_cmake
+cmake_generator=()
+command -v ninja >/dev/null && cmake_generator=(-G Ninja -DCMAKE_MAKE_PROGRAM="$(command -v ninja)")
+
+# ---- Assimp for the PS5
+build_assimp_ps5() {
+    echo "==> [renpy ps5] Assimp $assimp_version"
+    fetch "https://github.com/assimp/assimp/archive/refs/tags/v$assimp_version.tar.gz" \
+        "assimp-$assimp_version.tar.gz" "$assimp_hash"
+    unpack "assimp-$assimp_version.tar.gz" "$out/work/assimp"
+    local src="$out/work/assimp/assimp-$assimp_version"
+    cmake -S "$src" -B "$out/work/assimp/build" "${cmake_generator[@]}" -DCMAKE_TOOLCHAIN_FILE="$out/ps5.cmake" \
         -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
         -DBUILD_SHARED_LIBS=OFF -DCMAKE_CXX_STANDARD=17 -DASSIMP_NO_EXPORT=ON -DASSIMP_BUILD_TESTS=OFF \
         -DASSIMP_BUILD_ASSIMP_TOOLS=OFF -DASSIMP_BUILD_ZLIB=OFF -DZLIB_INCLUDE_DIR="$hb/include" \
@@ -161,6 +169,87 @@ EOF
         -DASSIMP_INSTALL_PDB=OFF >"$log/assimp.log" 2>&1 || fail assimp
     { cmake --build "$out/work/assimp/build" --parallel "$jobs" && cmake --install "$out/work/assimp/build"; } \
         >>"$log/assimp.log" 2>&1 || fail assimp
+}
+
+# ---- Brotli (MIT) for the PS5: the decoder FreeType reads WOFF2 fonts with
+build_brotli_ps5() {
+    echo "==> [renpy ps5] Brotli $brotli_version"
+    fetch "https://github.com/google/brotli/archive/refs/tags/v$brotli_version.tar.gz" "brotli-$brotli_version.tar.gz" \
+        "$brotli_hash"
+    unpack "brotli-$brotli_version.tar.gz" "$out/work/brotli"
+    cmake -S "$out/work/brotli/brotli-$brotli_version" -B "$out/work/brotli/build" "${cmake_generator[@]}" \
+        -DCMAKE_TOOLCHAIN_FILE="$out/ps5.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$prefix" \
+        -DBUILD_SHARED_LIBS=OFF -DBROTLI_BUILD_TOOLS=OFF -DBROTLI_DISABLE_TESTS=ON \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON >"$log/brotli.log" 2>&1 || fail brotli
+    { cmake --build "$out/work/brotli/build" --parallel "$jobs" && cmake --install "$out/work/brotli/build"; } \
+        >>"$log/brotli.log" 2>&1 || fail brotli
+    [[ -f $prefix/lib/libbrotlidec.a && -f $prefix/lib/libbrotlicommon.a ]] || {
+        echo "Brotli's build made no libbrotlidec.a and libbrotlicommon.a" >&2
+        exit 1
+    }
+}
+
+# ---- FreeType (FreeType License) for the PS5, with Brotli: Ren'Py 8.6's default fonts are WOFF2, and PacBrew's
+# FreeType reads none. Its libraries are given explicitly: the stage's PKG_CONFIG_SYSROOT_DIR is PacBrew's and would
+# misprefix this build's own .pc paths.
+build_freetype_ps5() {
+    echo "==> [renpy ps5] FreeType $freetype_version"
+    fetch "https://download.savannah.gnu.org/releases/freetype/freetype-$freetype_version.tar.gz" \
+        "freetype-$freetype_version.tar.gz" "$freetype_hash"
+    unpack "freetype-$freetype_version.tar.gz" "$out/work/freetype"
+    local src="$out/work/freetype/freetype-$freetype_version" symbols
+    (cd "$src" && ./configure --host=x86_64-pc-freebsd --prefix="$prefix" --enable-static --disable-shared --with-pic \
+        --with-zlib=yes --with-bzip2=yes --with-png=yes --with-harfbuzz=no --with-brotli=yes CC="$cc" \
+        CFLAGS="$ps5_flags" AR="$ar" RANLIB="$ranlib" ZLIB_CFLAGS="-I$hb/include" ZLIB_LIBS="-L$hb/lib -lz" \
+        BZIP2_CFLAGS="-I$hb/include" BZIP2_LIBS="-L$hb/lib -lbz2" LIBPNG_CFLAGS="-I$hb/include/libpng16" \
+        LIBPNG_LIBS="-L$hb/lib -lpng16" BROTLI_CFLAGS="-I$prefix/include" \
+        BROTLI_LIBS="-L$prefix/lib -lbrotlidec -lbrotlicommon") >"$log/freetype.log" 2>&1 || fail freetype
+    { make -C "$src" -j"$jobs" && make -C "$src" install; } >>"$log/freetype.log" 2>&1 || fail freetype
+    # the gate: without Brotli every Ren'Py 8.6 game's default text would be missing on the console
+    symbols=$("$nm" "$prefix/lib/libfreetype.a" 2>/dev/null)
+    grep -q '^#define FT_CONFIG_OPTION_USE_BROTLI' "$prefix/include/freetype2/freetype/config/ftoption.h" &&
+        grep -q ' U BrotliDecoderDecompress' <<<"$symbols" || {
+        echo "FreeType for the PS5 was built without Brotli: Ren'Py 8.6's WOFF2 fonts would not be read" >&2
+        exit 1
+    }
+}
+
+# ---- SDL3 (zlib) for the PS5, minimal: the dummy video driver, the software renderer (pygame's gfxdraw), events,
+# threads, timers, and the joystick subsystem with only its dummy driver (Ren'Py's controller code finds no pad, as on
+# a PC without one); no audio (the core mixes), GPU, OpenGL or window system. Configured through the SDK's own CMake
+# toolchain, whose checks link test programs, so that SDL does not take up what only compiles. What links against the
+# SDK's libc.a but the console does not have is turned off here (the isolate step's unresolved list says which):
+# SDL's process API (posix_spawn with vfork; HAVE_POSIX_SPAWN=OFF gives its dummy backend), which Ren'Py never uses.
+build_sdl3_ps5() {
+    echo "==> [renpy ps5] SDL3 $sdl3_version"
+    fetch "https://github.com/libsdl-org/SDL/releases/download/release-$sdl3_version/SDL3-$sdl3_version.tar.gz" \
+        "SDL3-$sdl3_version.tar.gz" "$sdl3_hash"
+    unpack "SDL3-$sdl3_version.tar.gz" "$out/work/sdl3"
+    cmake -S "$out/work/sdl3/SDL3-$sdl3_version" -B "$out/work/sdl3/build" "${cmake_generator[@]}" \
+        -DCMAKE_TOOLCHAIN_FILE="$sdk/toolchain/prospero.cmake" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$prefix" -DCMAKE_C_FLAGS="$ps5_flags" "${sdl3_subsystems[@]}" \
+        -DHAVE_USBHID=OFF -DLIBUSBHID=OFF -DLIBUSB=OFF -DHAVE_POSIX_SPAWN=OFF >"$log/sdl3.log" 2>&1 || fail sdl3
+    { cmake --build "$out/work/sdl3/build" --parallel "$jobs" && cmake --install "$out/work/sdl3/build"; } \
+        >>"$log/sdl3.log" 2>&1 || fail sdl3
+}
+
+# ---- SDL3_image (zlib) for the PS5: the host's formats (tools/build-renpy.sh), through PacBrew's libpng, libjpeg and
+# libwebp
+build_sdl3_image_ps5() {
+    echo "==> [renpy ps5] SDL3_image $sdl3_image_version"
+    fetch "https://github.com/libsdl-org/SDL_image/releases/download/release-$sdl3_image_version/SDL3_image-$sdl3_image_version.tar.gz" \
+        "SDL3_image-$sdl3_image_version.tar.gz" "$sdl3_image_hash"
+    unpack "SDL3_image-$sdl3_image_version.tar.gz" "$out/work/sdl3_image"
+    cmake -S "$out/work/sdl3_image/SDL3_image-$sdl3_image_version" -B "$out/work/sdl3_image/build" \
+        "${cmake_generator[@]}" -DCMAKE_TOOLCHAIN_FILE="$out/ps5.cmake" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$prefix" -DSDL3_DIR="$prefix/lib/cmake/SDL3" "${sdl3_image_formats[@]}" \
+        -DPNG_LIBRARY="$hb/lib/libpng16.a" -DPNG_PNG_INCLUDE_DIR="$hb/include/libpng16" \
+        -DZLIB_LIBRARY="$hb/lib/libz.a" -DZLIB_INCLUDE_DIR="$hb/include" -DJPEG_LIBRARY="$hb/lib/libjpeg.a" \
+        -DJPEG_INCLUDE_DIR="$hb/include" -Dwebp_LIBRARY="$hb/lib/libwebp.a" -Dwebp_INCLUDE_PATH="$hb/include" \
+        -Dwebpdemux_LIBRARY="$hb/lib/libwebpdemux.a" -Dwebpdemux_INCLUDE_PATH="$hb/include" \
+        >"$log/sdl3_image.log" 2>&1 || fail sdl3_image
+    { cmake --build "$out/work/sdl3_image/build" --parallel "$jobs" && cmake --install "$out/work/sdl3_image/build"; } \
+        >>"$log/sdl3_image.log" 2>&1 || fail sdl3_image
 }
 
 # ---- ps5-opengl (GPL-3.0; Mesa's licences): the pinned SDK, with its driver rebuilt
@@ -198,23 +287,32 @@ fi
 ffmpeg_key="ffmpeg-ps5-2 $ffmpeg_version $toolchain_key $(recipe build_ffmpeg_ps5) $(command -v nasm >/dev/null && echo asm) $(
     digest "$root"/tools/patches/ffmpeg-4.3.1-*.diff)"
 fresh ffmpeg "$ffmpeg_key" || { build_ffmpeg_ps5; stamp ffmpeg "$ffmpeg_key"; }
-assimp_key="assimp-ps5-2 $assimp_version $toolchain_key $(recipe build_assimp_ps5)"
+assimp_key="assimp-ps5-3 $assimp_version $toolchain_key $(recipe write_ps5_cmake build_assimp_ps5)"
 fresh assimp "$assimp_key" || { build_assimp_ps5; stamp assimp "$assimp_key"; }
+brotli_key="brotli-ps5-1 $brotli_version $toolchain_key $(recipe write_ps5_cmake build_brotli_ps5)"
+fresh brotli "$brotli_key" || { build_brotli_ps5; stamp brotli "$brotli_key"; }
+freetype_key="freetype-ps5-1 $freetype_version $brotli_key $(recipe build_freetype_ps5)"
+fresh freetype "$freetype_key" || { build_freetype_ps5; stamp freetype "$freetype_key"; }
+sdl3_key="sdl3-ps5-1 $sdl3_version $toolchain_key $(recipe build_sdl3_ps5) ${sdl3_subsystems[*]}"
+fresh sdl3 "$sdl3_key" || { build_sdl3_ps5; stamp sdl3 "$sdl3_key"; }
+sdl3_image_key="sdl3-image-ps5-1 $sdl3_image_version $sdl3_key $(recipe write_ps5_cmake build_sdl3_image_ps5) ${sdl3_image_formats[*]}"
+fresh sdl3_image "$sdl3_image_key" || { build_sdl3_image_ps5; stamp sdl3_image "$sdl3_image_key"; }
 opengl_key="opengl-cache-2 $opengl_version $toolchain_key $(digest \
     "$root/tools/renpy/rebuild-opengl.py" "$root/tools/renpy/opengl-requirements.txt" \
     "$root/tools/patches/ps5-opengl-cache-coherency.diff")"
 fresh opengl "$opengl_key" || { fetch_opengl; stamp opengl "$opengl_key"; }
 
-# ---- Ren'Py's modules: the host build's generated C, compiled for the PS5 with the renamed SDL calls.
-pc_cflags() { pkg-config --cflags sdl2 SDL2_image freetype2 harfbuzz fribidi libpng libjpeg libwebp zlib; }
+# ---- Ren'Py's modules: the host build's generated C, compiled for the PS5 with the renamed SDL calls. This build's
+# SDL3 and FreeType come before PacBrew's headers (PacBrew's harfbuzz.pc names its own FreeType).
+pc_cflags() { pkg-config --cflags harfbuzz fribidi libpng libjpeg libwebp zlib; }
 build_modules_ps5() {
     echo "==> [renpy ps5] Ren'Py's modules"
     local src="$host/renpy-src" objects="$out/modules"
     rm -rf "$objects"
     mkdir -p "$objects"
-    local cflags=($ps5_flags -g0 -w -fno-strict-aliasing -include "$root/src/core/renpy/sdl_renames.h"
-        -I"$src/src" -I"$src/tmp/gen" -I"$prefix/include" -I"$out/python/include/python3.12" $(pc_cflags)
-        -I"$hb/include") # renpygl.h includes <SDL2/SDL.h>
+    local cflags=($ps5_flags -g0 -w -fno-strict-aliasing -include "$root/src/core/renpy/sdl3_renames.h"
+        -I"$src/src" -I"$src/tmp/gen" -I"$prefix/include" -I"$prefix/include/freetype2"
+        -I"$out/python/include/python3.12" $(pc_cflags) -I"$hb/include")
     local pids=() objs=() module f o init
     : >"$log/modules.log"
     while read -r module f; do
@@ -233,9 +331,13 @@ build_modules_ps5() {
     rm -f "$out/librenpy-modules.a"
     "$ar" rcs "$out/librenpy-modules.a" "${objs[@]}"
 }
-modules_key="modules-ps5-3 $python_key $(cat "$host/.generate") $(recipe build_modules_ps5 pc_cflags) $(
-    digest "$host/sources.txt" "$root/src/core/renpy/sdl_renames.h")"
+modules_key="modules-ps5-4 $python_key $(cat "$host/.generate") $sdl3_image_key $freetype_key $(
+    recipe build_modules_ps5 pc_cflags) $(digest "$host/sources.txt" "$root/src/core/renpy/sdl3_renames.h")"
 fresh modules "$modules_key" || { build_modules_ps5; stamp modules "$modules_key"; }
+# the SDL3 gates (tools/build-renpy.sh): the stand-ins' signatures, the renames, what Ren'Py's modules reach
+check_sdl3_signatures "$cc" $ps5_flags -I"$prefix/include"
+check_sdl3_renames "$prefix/include/SDL3"
+check_sdl3_reach "$nm" "$out/librenpy-modules.a"
 
 # ---- the core's own C, and everything in one object
 echo "==> [renpy ps5] the core"
@@ -243,10 +345,11 @@ libretro="$root/third_party/easyrpg-player/builds/libretro/libretro-common/inclu
 core="$out/core"
 rm -rf "$core"
 mkdir -p "$core"
-core_flags=($ps5_flags -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -I"$libretro"
-    -I"$out/python/include/python3.12" -I"$out/ps5-opengl/sdk/include" $(pc_cflags))
+core_flags=($ps5_flags -std=c11 -D_DEFAULT_SOURCE -DDR_SDL3=1 -Wall -Wextra -Werror -I"$libretro"
+    -I"$out/python/include/python3.12" -I"$out/ps5-opengl/sdk/include" -I"$prefix/include" -I"$prefix/include/freetype2"
+    $(pc_cflags))
 objects=()
-for f in core python hooks input log handoff frames audio gl gl_egl ps5_libc ps5_gl_output ps5_console ps5_threads ps5_trace ps5_memory; do
+for f in core python hooks_sdl3 input log handoff frames audio gl gl_egl ps5_libc ps5_gl_output ps5_console ps5_threads ps5_trace ps5_memory; do
     "$cc" "${core_flags[@]}" -c "$root/src/core/renpy/$f.c" -o "$core/$f.o" >"$log/core.log" 2>&1 ||
         { cat "$log/core.log" >&2; exit 1; }
     objects+=("$core/$f.o")
@@ -256,12 +359,13 @@ done
 objects+=("$core/inittab.o")
 
 # Every library the core uses goes into the object: only what it references is taken from each. The C and C++
-# runtimes, the console's modules (the AGC driver ps5-opengl uses, video out, the pad and sound SDL2 knows) stay
-# undefined, for the app's link.
+# runtimes, the console's modules (the AGC driver ps5-opengl uses, video out) stay undefined, for the app's link.
 libraries=("$out/python/lib/libpython3.12.a" "$out/python/lib/libexpat.a" "$out/python/lib/libHacl_Hash_SHA2.a"
     "$prefix/lib/libavformat.a" "$prefix/lib/libavcodec.a" "$prefix/lib/libswscale.a" "$prefix/lib/libswresample.a"
-    "$prefix/lib/libavutil.a" "$prefix/lib/libassimp.a" "$out/ps5-opengl/sdk/lib/libPS5OpenGL.a")
-for name in SDL2_image SDL2 freetype harfbuzz fribidi png16 jpeg webpdemux webp sharpyuv bz2 lzma ssl crypto iconv z; do
+    "$prefix/lib/libavutil.a" "$prefix/lib/libassimp.a" "$out/ps5-opengl/sdk/lib/libPS5OpenGL.a"
+    "$prefix/lib/libSDL3_image.a" "$prefix/lib/libSDL3.a" "$prefix/lib/libfreetype.a" "$prefix/lib/libbrotlidec.a"
+    "$prefix/lib/libbrotlicommon.a")
+for name in harfbuzz fribidi png16 jpeg webpdemux webp sharpyuv bz2 lzma ssl crypto iconv z; do
     [[ -f $hb/lib/lib$name.a ]] || { echo "PacBrew has no lib$name.a" >&2; exit 1; }
     libraries+=("$hb/lib/lib$name.a")
 done
@@ -340,8 +444,9 @@ if ! fresh engine "$engine_key"; then
     stamp engine "$engine_key"
 fi
 
-# ---- the licences the app carries for the core (THIRD_PARTY_NOTICES.md lists the rest): PacBrew's own copies where
-# it ships them, and the Apache License 2.0 that OpenSSL is under (the copy in requests' wheel, the same text)
+# ---- the licences the app carries for the core (THIRD_PARTY_NOTICES.md lists the rest): the sources' own copies,
+# PacBrew's where it ships them, and the Apache License 2.0 that OpenSSL is under (the copy in requests' wheel, the same
+# text). SDL2's is Ren'Py 7's core's now (tools/renpy7/ps5.sh).
 rm -rf "$out/licenses"
 mkdir -p "$out/licenses"
 for pair in "$root/third_party/renpy/sphinx/source/license.rst:LICENSE-RenPy.rst" \
@@ -350,10 +455,13 @@ for pair in "$root/third_party/renpy/sphinx/source/license.rst:LICENSE-RenPy.rst
     "$out/work/assimp/assimp-$assimp_version/LICENSE:LICENSE-Assimp.txt" \
     "$out/ps5-opengl/LICENSE:LICENSE-ps5-opengl.txt" \
     "$out/ps5-opengl/THIRD_PARTY_NOTICES.md:NOTICES-ps5-opengl.md" \
-    "$hb/share/licenses/SDL2/LICENSE.txt:LICENSE-SDL2.txt" \
+    "$out/work/sdl3/SDL3-$sdl3_version/LICENSE.txt:LICENSE-SDL3.txt" \
+    "$out/work/sdl3_image/SDL3_image-$sdl3_image_version/LICENSE.txt:LICENSE-SDL3_image.txt" \
+    "$out/work/freetype/freetype-$freetype_version/docs/FTL.TXT:LICENSE-FreeType.txt" \
+    "$out/work/brotli/brotli-$brotli_version/LICENSE:LICENSE-brotli.txt" \
     "$hb/share/doc/libjpeg-turbo/LICENSE.md:LICENSE-libjpeg-turbo.md" \
     "$hb/share/doc/xz/COPYING:LICENSE-xz.txt" \
-    "$out/assets/renpy8/lib/site-packages/requests-2.33.0.dist-info/licenses/LICENSE:LICENSE-Apache-2.0.txt"; do
+    "$out/assets/renpy8/lib/site-packages/requests-2.34.2.dist-info/licenses/LICENSE:LICENSE-Apache-2.0.txt"; do
     [[ -f ${pair%%:*} ]] || { echo "missing licence: ${pair%%:*}" >&2; exit 1; }
     cp "${pair%%:*}" "$out/licenses/${pair##*:}"
 done

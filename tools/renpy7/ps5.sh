@@ -221,13 +221,15 @@ if ! fresh engine "$engine_key"; then
     stamp engine "$engine_key"
 fi
 
-# ---- the licences the app carries for this core, beside Ren'Py 8's (FFmpeg's and ps5-opengl's are those)
+# ---- the licences the app carries for this core, beside Ren'Py 8's (FFmpeg's and ps5-opengl's are those); SDL2 is
+# this core's alone now (Ren'Py 8's is SDL3)
 rm -rf "$out/licenses"
 mkdir -p "$out/licenses"
 for pair in "$root/third_party/renpy7/sphinx/source/license.rst:LICENSE-RenPy7.rst" \
     "$out/work/python/Python-$python_version/LICENSE:LICENSE-Python2.txt" \
     "$root/third_party/pygame_sdl2/COPYING.ZLIB:LICENSE-pygame_sdl2.txt" \
-    "$root/third_party/pygame_sdl2/COPYING.LGPL21:LICENSE-pygame_sdl2-LGPL.txt"; do
+    "$root/third_party/pygame_sdl2/COPYING.LGPL21:LICENSE-pygame_sdl2-LGPL.txt" \
+    "$hb/share/licenses/SDL2/LICENSE.txt:LICENSE-SDL2.txt"; do
     [[ -f ${pair%%:*} ]] || { echo "missing licence: ${pair%%:*}" >&2; exit 1; }
     cp "${pair%%:*}" "$out/licenses/${pair##*:}"
 done

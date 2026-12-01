@@ -102,6 +102,23 @@ check_sdl3_reach() { # <nm> <archive of Ren'Py's modules>
     [[ -z $survivors ]] || { echo "Ren'Py's modules call SDL3 functions the core must stand in for: $survivors" >&2; exit 1; }
 }
 
+# SDL3's parts and SDL3_image's formats, the same on the host (where they are built) and for the PS5: SDL3 with
+# the dummy video driver, the software renderer (pygame's gfxdraw), events, threads, timers and the dummy joystick,
+# without audio (the core mixes), GPU or window system; SDL3_image with the formats SDL2_image 2.6.2 had for Ren'Py
+# (PNG through libpng, JPEG through libjpeg, WebP, and the built-in BMP, GIF, SVG, TGA, PNM, XPM, XV), STRICT so
+# that a missing one fails the build.
+sdl3_subsystems=(-DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+    -DSDL_AUDIO=OFF -DSDL_VIDEO=ON -DSDL_RENDER=ON -DSDL_JOYSTICK=ON -DSDL_GPU=OFF -DSDL_CAMERA=OFF -DSDL_HAPTIC=OFF
+    -DSDL_HIDAPI=OFF -DSDL_POWER=OFF -DSDL_SENSOR=OFF -DSDL_DIALOG=OFF -DSDL_TRAY=OFF -DSDL_DUMMYVIDEO=ON
+    -DSDL_OFFSCREEN=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF -DSDL_X11=OFF -DSDL_WAYLAND=OFF
+    -DSDL_KMSDRM=OFF -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_LIBURING=OFF -DSDL_LIBUDEV=OFF -DSDL_DEPS_SHARED=OFF
+    -DSDL_SYSTEM_ICONV=OFF -DSDL_DLOPEN_NOTES=OFF -DSDL_CCACHE=OFF -DSDL_UNIX_CONSOLE_BUILD=ON)
+sdl3_image_formats=(-DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DSDLIMAGE_STRICT=ON
+    -DSDLIMAGE_DEPS_SHARED=OFF -DSDLIMAGE_VENDORED=OFF -DSDLIMAGE_BACKEND_STB=OFF -DSDLIMAGE_BACKEND_IMAGEIO=OFF
+    -DSDLIMAGE_SAMPLES=OFF -DSDLIMAGE_TESTS=OFF -DSDLIMAGE_AVIF=OFF -DSDLIMAGE_JXL=OFF -DSDLIMAGE_TIF=OFF
+    -DSDLIMAGE_LBM=OFF -DSDLIMAGE_PCX=OFF -DSDLIMAGE_XCF=OFF -DSDLIMAGE_QOI=OFF -DSDLIMAGE_WEBP_SAVE=OFF
+    -DSDLIMAGE_GIF_SAVE=OFF -DSDLIMAGE_TGA_SAVE=OFF -DSDLIMAGE_ANI_SAVE=OFF)
+
 if [[ $target == ps5 ]]; then
     source "$root/tools/renpy/ps5.sh"
     exit 0
@@ -150,12 +167,6 @@ build_sdl2_image() {
 # ---- SDL3 (zlib), only where the build machine has none of 3.4 or newer (CI's Ubuntu has none): the parts the PS5's
 # SDL3 has (tools/renpy/ps5.sh: dummy video, the software renderer, events, threads, timers, the dummy joystick), no
 # audio (the core mixes), no GPU or window system.
-sdl3_subsystems=(-DSDL_STATIC=ON -DSDL_SHARED=OFF -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
-    -DSDL_AUDIO=OFF -DSDL_VIDEO=ON -DSDL_RENDER=ON -DSDL_JOYSTICK=ON -DSDL_GPU=OFF -DSDL_CAMERA=OFF -DSDL_HAPTIC=OFF
-    -DSDL_HIDAPI=OFF -DSDL_POWER=OFF -DSDL_SENSOR=OFF -DSDL_DIALOG=OFF -DSDL_TRAY=OFF -DSDL_DUMMYVIDEO=ON
-    -DSDL_OFFSCREEN=OFF -DSDL_OPENGL=OFF -DSDL_OPENGLES=OFF -DSDL_VULKAN=OFF -DSDL_X11=OFF -DSDL_WAYLAND=OFF
-    -DSDL_KMSDRM=OFF -DSDL_DBUS=OFF -DSDL_IBUS=OFF -DSDL_LIBURING=OFF -DSDL_LIBUDEV=OFF -DSDL_DEPS_SHARED=OFF
-    -DSDL_SYSTEM_ICONV=OFF -DSDL_DLOPEN_NOTES=OFF -DSDL_CCACHE=OFF)
 build_sdl3() {
     pkg-config --exists 'sdl3 >= 3.4.0' && return
     echo "==> [renpy] SDL3 $sdl3_version"
@@ -175,11 +186,6 @@ build_sdl3() {
 # ---- SDL3_image (zlib), only where the build machine has none (Homebrew and Ubuntu have none): the formats SDL2_image
 # 2.6.2 had for Ren'Py (PNG through libpng, JPEG through libjpeg, WebP, and the built-in BMP, GIF, SVG, TGA, PNM, XPM,
 # XV); STRICT fails rather than silently dropping one.
-sdl3_image_formats=(-DBUILD_SHARED_LIBS=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DSDLIMAGE_STRICT=ON
-    -DSDLIMAGE_DEPS_SHARED=OFF -DSDLIMAGE_VENDORED=OFF -DSDLIMAGE_BACKEND_STB=OFF -DSDLIMAGE_BACKEND_IMAGEIO=OFF
-    -DSDLIMAGE_SAMPLES=OFF -DSDLIMAGE_TESTS=OFF -DSDLIMAGE_AVIF=OFF -DSDLIMAGE_JXL=OFF -DSDLIMAGE_TIF=OFF
-    -DSDLIMAGE_LBM=OFF -DSDLIMAGE_PCX=OFF -DSDLIMAGE_XCF=OFF -DSDLIMAGE_QOI=OFF -DSDLIMAGE_WEBP_SAVE=OFF
-    -DSDLIMAGE_GIF_SAVE=OFF -DSDLIMAGE_TGA_SAVE=OFF -DSDLIMAGE_ANI_SAVE=OFF)
 build_sdl3_image() {
     pkg-config --exists sdl3-image && return
     echo "==> [renpy] SDL3_image $sdl3_image_version"
