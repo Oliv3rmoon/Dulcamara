@@ -27,7 +27,7 @@
 
 #ifndef DR_ENGINE_FOLDER
 #define DR_ENGINE_FOLDER "renpy8" /* in the core assets folder */
-#define DR_RENPY_VERSION "8.5.3"
+#define DR_RENPY_VERSION "8.6.2"
 #endif
 
 #define FRAME_USEC 16667

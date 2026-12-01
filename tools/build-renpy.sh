@@ -12,13 +12,15 @@
 #   tools/build-renpy.sh engine -> build/renpy-host/: only what the PS5 build needs from the host (the Python that
 #                                  runs the build, Cython's C for Ren'Py's modules, the engine folder)
 #
-# Sources: third_party/renpy (Ren'Py 8.5.3, a pinned submodule; its pygame_sdl2 lives in it as renpy/pygame) and
-# release tarballs pinned by SHA-256: CPython 3.12.8 (the Python Ren'Py 8.5.3 is built with), FFmpeg 4.3.1 (Ren'Py's,
-# with the two fixes Ren'Py applies, LGPL options only and the decoders Ren'Py's own build enables) and Assimp 5.4.3
-# (glTF and STL only, as Ren'Py's build). Cython 3.1.4 turns Ren'Py's .pyx into C on the build machine, and the
-# pure-Python packages Ren'Py imports go into the engine folder (tools/renpy/wheels.txt). SDL2, SDL2_image, FreeType,
-# HarfBuzz, fribidi, libpng, libjpeg, libwebp, zlib, bzip2, xz and OpenSSL come from the build machine for the host
-# build (fribidi and SDL2_image are built from pinned tarballs where it lacks them) and from PacBrew for the PS5.
+# Sources: third_party/renpy (Ren'Py 8.6.2, a pinned submodule; its pygame for SDL3 lives in it as renpy/pygame) and
+# release tarballs pinned by SHA-256: CPython 3.12.8 (the Python Ren'Py 8.6.2 is built with), FFmpeg 4.3.1 (Ren'Py's,
+# with the two fixes Ren'Py applies, LGPL options only and the decoders Ren'Py's own build enables), Assimp 5.4.3
+# (glTF and STL only, as Ren'Py's build), SDL3 3.4.18 and SDL3_image 3.4.8 (Ren'Py 8.6's, renpy-build's versions)
+# and, for the PS5, FreeType 2.13.3 with Brotli 1.2.1 (Ren'Py 8.6's default fonts are WOFF2). Cython 3.3.2 turns
+# Ren'Py's .pyx into C on the build machine, and the pure-Python packages Ren'Py imports go into the engine folder
+# (tools/renpy/wheels.txt). SDL3, FreeType, HarfBuzz, fribidi, libpng, libjpeg, libwebp, zlib, bzip2, xz and OpenSSL
+# come from the build machine for the host build (fribidi, SDL3 and SDL3_image are built from pinned tarballs where it
+# lacks them) and, but for SDL3, SDL3_image and FreeType, from PacBrew for the PS5.
 #
 # Each stage is redone only when what it is built from changed (build/renpy-<target>/.<stage>).
 
@@ -42,8 +44,8 @@ log="$out/logs"
 cc=${CC:-cc}
 cxx=${CXX:-c++}
 
-renpy_version=8.5.3.26051504 # third_party/renpy's tag
-renpy_version_name="We Can Go to the Moon"
+renpy_version=8.6.2.26112614 # third_party/renpy's tag
+renpy_version_name="Real Artists Ship"
 python_version=3.12.8
 python_hash=c909157bb25ec114e5869124cc2a9c4a4d4c1e957ca4ff553f1edc692101154e
 ffmpeg_version=4.3.1
@@ -52,10 +54,19 @@ assimp_version=5.4.3
 assimp_hash=66dfbaee288f2bc43172440a55d0235dfc7bf885dda6435c038e8000e79582cb
 fribidi_version=1.0.7
 fribidi_hash=5ab5f21e9f2fc57b4b40f8ea8f14dba78a5cc46d9cf94bc5e00a58e6886a935d
+# Ren'Py 7's host library (tools/build-renpy7.sh reads this build's prefix): Ren'Py 7 stays on SDL2
 sdl2_image_version=2.6.2
 sdl2_image_hash=48355fb4d8d00bac639cd1c4f4a7661c4afef2c212af60b340e06b7059814777
+sdl3_version=3.4.18
+sdl3_hash=9c75cf16330322c217dedd2e0609f1124f1b54b8633e763467b4684d0f4334a3
+sdl3_image_version=3.4.8
+sdl3_image_hash=e8223b424bc7541cf84ffff5cf7e4f24ec3711c60462cb1bd6dc1d7bd7f25477
+freetype_version=2.13.3
+freetype_hash=5c3a8e78f7b24c20b25b54ee575d6daa40007a5f4eea2845861c3409b3021747
+brotli_version=1.2.1
+brotli_hash=98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f
 
-[[ -f $renpy/renpy/__init__.py && -f $renpy/src/Setup ]] || {
+[[ -f $renpy/renpy/__init__.py && -f $renpy/setup.py ]] || {
     echo "Ren'Py's source is missing: run 'git submodule update --init third_party/renpy'" >&2
     exit 2
 }
