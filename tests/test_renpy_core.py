@@ -306,6 +306,24 @@ class RenpyCoreTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr[-3000:])
         self.assertIn("PASS", result.stdout)
 
+    def test_the_engine_names_no_build_folder(self):
+        # a traceback shows each module's co_filename: on the console and in renpy-errors.txt it must not be the build
+        # machine's folder
+        import zipfile
+        needles = {os.fsencode(str(ROOT)), os.fsencode(str(self.BUILD.resolve()))}
+        found, checked = [], 0
+        for engine in sorted(p for p in (self.BUILD / "assets").iterdir() if p.is_dir()):
+            for pyc in engine.rglob("*.pyc"):
+                data, checked = pyc.read_bytes(), checked + 1
+                found += [str(pyc) for needle in needles if needle in data]
+            for archive in list(engine.glob("lib/python3*.zip")) + list(engine.glob("lib/python27.zip")):
+                with zipfile.ZipFile(archive) as z:
+                    for name in z.namelist():
+                        data, checked = z.read(name), checked + 1
+                        found += [f"{archive}:{name}" for needle in needles if needle in data]
+        self.assertGreater(checked, 100)
+        self.assertEqual(found, [])
+
     def test_play_save_and_load(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)

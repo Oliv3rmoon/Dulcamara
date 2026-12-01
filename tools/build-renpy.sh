@@ -318,7 +318,9 @@ build_engine() {
     cp "$root/src/core/renpy/boot.py" "$engine/dulcamara_boot.py"
     cp "$root/src/core/renpy/errors.py" "$engine/dulcamara_errors.py"
     unpack_wheels engine "$engine/lib/site-packages"
-    "$py" -m compileall -q -j 1 --invalidation-mode unchecked-hash "$engine/renpy" "$engine/lib/site-packages" \
+    # co_filename is what a traceback shows, on the console too: compile from the engine's root, so that no .pyc
+    # names the build machine's folder
+    (cd "$engine" && "$py" -m compileall -q -j 1 --invalidation-mode unchecked-hash renpy lib/site-packages) \
         >"$log/engine.log" 2>&1 || fail engine
     "$py" - "$out/python/lib/python3.12" "$engine/lib/python312.zip" <<'PY' >>"$log/engine.log" 2>&1 || fail engine
 import importlib.util, pathlib, py_compile, sys, tempfile, zipfile
@@ -343,7 +345,7 @@ if ! fresh generate "$generate_key"; then
     build_generate
     stamp generate "$generate_key"
 fi
-engine_key="engine-3 $renpy_version $generate_key $(recipe build_engine) $(
+engine_key="engine-4 $renpy_version $generate_key $(recipe build_engine) $(
     digest "$root/tools/patches/renpy8-savepaths.patch" "$root/tools/patches/renpy8-archive-bytecode.patch" "$root/src/core/renpy/savepaths.py" "$root"/src/core/renpy/{boot,errors}.py "$root/tools/renpy/wheels.txt")"
 if ! fresh engine "$engine_key"; then
     build_engine
