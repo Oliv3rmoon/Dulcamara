@@ -224,10 +224,14 @@ class Renpy8SoakTest(unittest.TestCase):
     BUILD = ROOT / "build/renpy-host"
     setUpClass = classmethod(renpy8.RenpyCoreTest.setUpClass.__func__)
 
-    def soak(self, scenes, env=None, files=None):
+    def soak(self, scenes, env=None, files=None, released=False):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
             game = make_soak_game(work / "Soak")
+            if released:
+                # as a released game is (Ren'Py's launcher gives it a script_version.txt): not a developer's copy,
+                # whose images that fail to load raise (Ren'Py 8.6's config.raise_image_load_exceptions)
+                (game / "game/released.rpy").write_text("define config.developer = False\n", encoding="utf-8")
             headless, assets = self.BUILD / "core-check/renpy-headless", self.BUILD / "assets"
             environment = {**os.environ, "DULCAMARA_TEST_SOAK": str(scenes), "RENPY_HEADLESS_FRAME_USEC": str(FRAME_USEC),
                            "DULCAMARA_SOAK_EVERY": str(max(5, scenes // 40)), "DULCAMARA_SOAK_CACHE_MB": "8",
@@ -330,7 +334,7 @@ class Renpy8SoakTest(unittest.TestCase):
         # process's open files and Python's threads.
         result, output, table = self.soak(30, env={"DULCAMARA_SOAK_STARVE_AT": "10", "DULCAMARA_MEMORY_EVERY": "10",
                                                    "RENPY_HEADLESS_VERBOSE": "1", "RENPY_HEADLESS_SOAK_FRAMES": "3000"},
-                                          files=256)
+                                          files=256, released=True)
         self.assertRegex(output, r"soak: scene 1\d not as expected", "the scenes after are drawn without their images")
         # (Ren'Py's loader says it cannot find a file it could not open: the count of files open says why)
         self.assertRegex(output, r"Ren'Py could not load the image u?'images/soak_\w+\.png' \(on Ren'Py's own thread\), "

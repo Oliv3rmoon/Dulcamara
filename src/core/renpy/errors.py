@@ -777,6 +777,23 @@ def image_failed(image, e):
         pass
 
 
+def image_render(image, w, h, st, at):
+    """An image Ren'Py cannot load is drawn as its error's text (a released game's); Ren'Py 8.6 draws that text in
+    _WenQuanYiMicroHei.woff2, a font opened only then. With no file descriptor left (the console's case: characters gone
+    as the game runs) that font cannot be opened either, and the game ended in its error screen: the image is drawn as
+    nothing instead, as image_failed says. A game that raises image errors (a developer's) still raises."""
+    try:
+        return originals["image_render"](image, w, h, st, at)
+    except Exception as e:
+        renpy = sys.modules["renpy"]
+        if isinstance(e, renpy.game.CONTROL_EXCEPTIONS) or \
+                getattr(sys.modules["renpy.display.im"].thread_local, "raise_image_load_exceptions", True):
+            raise
+        image.fail = None
+        image_failed(image, e)
+        return renpy.display.render.Render(0, 0)
+
+
 def image_cache_quit(cache):
     """Ren'Py 8.6's image cache quit, then its image decoding threads (config.preload_threads) ended too. Ren'Py leaves
     their pool to the interpreter's exit, and the core waits for every Python thread before Python ends (the next game
@@ -1139,6 +1156,8 @@ def wrap(module):
         module.Cache.get = image_get
         originals["image_cache_quit"] = module.Cache.quit
         module.Cache.quit = image_cache_quit
+        originals["image_render"] = module.ImageBase.render
+        module.ImageBase.render = image_render
     elif module.__name__ == "renpy.log" and "log_write" not in originals:
         originals["log_write"] = module.LogFile.write
         module.LogFile.write = log_write
