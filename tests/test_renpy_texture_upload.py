@@ -65,6 +65,11 @@ class RenpyTextureUpload(unittest.TestCase):
     def test_unpack_upload_honours_aligned_row_stride(self):
         self.check_offset(0, "aligned-rows")
 
+    def test_a_second_image_without_its_own_blend_call(self):
+        # Ren'Py 8.6's GL state cache sets the premultiplying blend once for a run of loads: the second image must be
+        # made ready too, and GL must really have the blend the cache believes it has
+        self.check_offset(16, "cached-blend")
+
 
 if __name__ == "__main__":
     unittest.main()

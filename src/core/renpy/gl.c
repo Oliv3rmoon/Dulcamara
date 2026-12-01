@@ -149,9 +149,13 @@ static int copy_checks;
  * right and black where they should be clear, a box around a small cup on a table, a strip beside a name tag, a game's
  * whole logo, black at boxes' borders, changing from one picture to the next. With images made ready on the CPU (on
  * the PS5; DULCAMARA_GL_CPU_LOAD=1 or 0 chooses anywhere), none of those three steps but the upload reaches the driver
- * for an image partly clear: as Ren'Py sets its premultiplying blend after an upload the core noted, the pixels are
- * premultiplied here, as the draw would (to the bit); that blend and its draw are not made, and the copy is an upload
- * of them, whole, into the image's texture. An image opaque all over has nothing clear to lose, and a movie's frame
+ * for an image partly clear: when Ren'Py draws with its premultiplying blend after an upload the core noted, the pixels
+ * are premultiplied here, as the draw would (to the bit); that draw is not made, and the copy is an upload of them,
+ * whole, into the image's texture. The decision is made at the draw, from the blend GL has: Ren'Py 8.6 sets its blend
+ * through a state cache (gl2statecache.pyx) that calls glBlendFuncSeparate only when the blend changes, so a run of
+ * images loaded one after another has one blend call for all of them, and every blend call reaches GL (a blend kept
+ * from GL would leave the cache believing a state GL never had). Ren'Py 7 sets the blend for each load, between the
+ * upload and the draw, which comes to the same. An image opaque all over has nothing clear to lose, and a movie's frame
  * (most are opaque, 1280x720 each other picture on a title screen) is uploaded in 12.5 ms on the console and copied in
  * 0.15: those are made ready as Ren'Py makes them. So is a picture Ren'Py draws into a texture of its own. */
 static bool cpu_loads;
@@ -161,9 +165,11 @@ static bool uploaded_ready;
 static struct
 {
     GLsizei w, h;
-    bool ready, skip_draw; /* its copy is an upload of premultiplied (below); the premultiplying draw next is not made */
+    bool ready; /* its copy is an upload of premultiplied (below): its premultiplying draw was not made */
     int64_t usec;
 } cpu_image;
+/* the blend GL has, as Ren'Py last set it (src_rgb, dst_rgb, src_alpha, dst_alpha); GL's own at the start */
+static GLenum blend_now[4];
 static uint8_t *premultiplied;
 static size_t premultiplied_size; /* in texels */
 
@@ -285,6 +291,9 @@ bool gl_create(int w, int h, int depth_bits, char *error, size_t size)
         return false;
     }
     gl.Viewport(0, 0, w, h);
+    blend_now[0] = GL_ONE, blend_now[1] = GL_ZERO, blend_now[2] = GL_ONE, blend_now[3] = GL_ZERO; /* GL's defaults */
+    uploaded_ready = false;
+    cpu_image.ready = false;
     gl.GenBuffers(2, pbo);
     memset(reading, 0, sizeof(reading));
     memset(allocated, 0, sizeof(allocated));
@@ -351,10 +360,17 @@ static GLboolean watched_unmap_buffer(GLenum target)
 
 static void watched_draw_elements(GLenum mode, GLsizei count, GLenum type, const void *indices)
 {
-    if (cpu_image.skip_draw)
+    if (uploaded_ready)
     {
-        cpu_image.skip_draw = false; /* Ren'Py's premultiplying draw (draw_ftl) of an image made ready on the CPU */
-        return;
+        /* the first draw after an upload the core prepared: with the premultiplying blend, Ren'Py's draw (draw_ftl)
+         * of that image for its copy, which is made ready on the CPU instead; any other draw is not that pattern */
+        uploaded_ready = false;
+        if (blend_now[0] == GL_SRC_ALPHA && blend_now[1] == GL_ZERO && blend_now[2] == GL_ONE &&
+            blend_now[3] == GL_ZERO)
+        {
+            cpu_image.ready = true;
+            return;
+        }
     }
     ++work.draws;
     if (!time_draws)
@@ -377,7 +393,7 @@ static void note_upload(GLenum target, GLint level, GLsizei w, GLsizei h, GLenum
                         const void *pixels, GLint unpack)
 {
     uploaded_ready = false;
-    cpu_image.ready = cpu_image.skip_draw = false;
+    cpu_image.ready = false;
     if (!cpu_loads || target != GL_TEXTURE_2D || level || format != GL_RGBA || type != GL_UNSIGNED_BYTE || w <= 0 ||
         h <= 0 || (!pixels && !unpack))
         return;
@@ -654,7 +670,7 @@ static void watched_copy_tex_image_2d(GLenum target, GLint level, GLenum interna
     uploaded_ready = false; /* the next image's upload prepares its own pixels */
     if (cpu_image.ready)
     {
-        cpu_image.ready = cpu_image.skip_draw = false;
+        cpu_image.ready = false;
         const int64_t start = now_usec();
         if (ours && !level && !x && !y && w == cpu_image.w && h == cpu_image.h && upload_cpu_image(w, h))
         {
@@ -692,23 +708,20 @@ static void watched_copy_tex_image_2d(GLenum target, GLint level, GLenum interna
         check_after(&check, w, h);
 }
 
-/* Ren'Py's premultiplying blend (load_gltexture) after an image's upload: that image is drawn for a copy next, and
- * made ready on the CPU instead when it can be (above), this blend then not made */
+/* Every blend reaches GL and is kept (blend_now), for the draw's decision (watched_draw_elements). A blend between
+ * the draw not made and the copy is not Ren'Py's pattern: that image is then drawn and copied as Ren'Py makes it. A
+ * blend between an upload and its draw is (Ren'Py 7's), and leaves the upload prepared. */
 static void watched_blend_func_separate(GLenum src_rgb, GLenum dst_rgb, GLenum src_alpha, GLenum dst_alpha)
 {
-    cpu_image.ready = cpu_image.skip_draw = false;
-    if (uploaded_ready && src_rgb == GL_SRC_ALPHA && dst_rgb == GL_ZERO && src_alpha == GL_ONE &&
-        dst_alpha == GL_ZERO)
-    {
-        cpu_image.ready = cpu_image.skip_draw = true;
-        return;
-    }
+    cpu_image.ready = false;
+    blend_now[0] = src_rgb, blend_now[1] = dst_rgb, blend_now[2] = src_alpha, blend_now[3] = dst_alpha;
     gl.BlendFuncSeparate(src_rgb, dst_rgb, src_alpha, dst_alpha);
 }
 
 static void watched_blend_func(GLenum src, GLenum dst)
 {
-    cpu_image.skip_draw = false;
+    cpu_image.ready = false;
+    blend_now[0] = src, blend_now[1] = dst, blend_now[2] = src, blend_now[3] = dst;
     gl.BlendFunc(src, dst);
 }
 
@@ -1116,7 +1129,7 @@ void gl_destroy(void)
     premultiplied = NULL;
     premultiplied_size = 0;
     uploaded_ready = false;
-    cpu_image.ready = cpu_image.skip_draw = false;
+    cpu_image.ready = false;
     made = false;
     backend_destroy();
 }
