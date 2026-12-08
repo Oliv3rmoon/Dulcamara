@@ -22,8 +22,8 @@ drawn with OpenGL 4.6.
 | Themes | Thirty design languages as plain data (frosted glass, neo-brutal, neumorphic, 8-bit, hand-drawn, and looks modelled on well-known web frameworks); every component works in all of them |
 | Motion and sound | Springs and easing, a 32-voice mixer with a cue vocabulary, two sets of recorded interface sounds, music with ducking, controller rumble |
 | Finished screens | Complete designs to read and copy from: a home screen, a library, a store, a settings screen, a pause menu, a file browser and more |
-| A PC preview | The same interface code renders on Linux or WSL to PNG frames, so you (or a coding agent) iterate without a console |
-| Documentation | A craft guide, an API reference, one page per component group, and an `AGENTS.md` for AI coding agents |
+| A PC preview | The same interface code renders on Linux or WSL to PNG frames, so you can iterate without a console |
+| Documentation | A craft guide, an API reference, and one page per component group |
 
 It has been run on PS5 hardware at 3840 x 2160, every screen holding 60
 frames per second; its README gives the measured numbers and says what was

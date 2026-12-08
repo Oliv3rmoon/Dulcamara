@@ -629,8 +629,4 @@ Copyright © 2026 BlackBearReloaded. Licensed under GPL-3.0-or-later; see [LICEN
   loss.
 - **Legal use only.** Use it only with hardware, accounts and content you own.
   This project does not support or enable piracy.
-
-## AI assistance
-
-This project was developed with AI assistance from OpenAI and/or Anthropic tools.
 <!-- bbr-footer:end -->
